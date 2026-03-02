@@ -275,7 +275,7 @@ in {
         ".config/naitre/exit.conf" = {
           text = ''
             # Include via: 'source=~/.config/naitre/exit.conf' in '~/.config/naitre/config.conf'.
-            bind=${cfg.scripts.exit.keybind},spawn,~/.scripts/naitre-exit.sh
+            binds=${cfg.scripts.exit.keybind},spawn,~/.scripts/naitre-exit.sh
           '';
         };
       })
@@ -287,7 +287,7 @@ in {
         ".config/naitre/pavucontrol.conf" = {
           text = ''
             # Include via: 'source=~/.config/naitre/pavucontrol.conf' in '~/.config/naitre/config.conf'.
-            bind=${cfg.scripts.pavucontrol.keybind},spawn,~/.scripts/pavucontrol.sh
+            binds=${cfg.scripts.pavucontrol.keybind},spawn,~/.scripts/pavucontrol.sh
           '';
         };
       })
@@ -299,7 +299,7 @@ in {
         ".config/naitre/vicinae-dmenu-run.conf" = {
           text = ''
             # Include via: 'source=~/.config/naitre/vicinae-dmenu-run.conf' in '~/.config/naitre/config.conf'.
-            bind=${cfg.scripts.vicinaeDmenuRun.keybind},spawn,~/.scripts/vicinae-dmenu-run.sh
+            binds=${cfg.scripts.vicinaeDmenuRun.keybind},spawn,~/.scripts/vicinae-dmenu-run.sh
           '';
         };
       })
