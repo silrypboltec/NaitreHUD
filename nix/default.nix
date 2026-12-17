@@ -61,6 +61,11 @@ stdenv.mkDerivation {
       xwayland
     ];
 
+  # dms/Dux call `mmsg` for Mango's socket commands; hud-msg speaks the same ones.
+  postInstall = ''
+    ln -s hud-msg $out/bin/mmsg
+  '';
+
   passthru = {
     providedSessions = ["naitre"];
   };

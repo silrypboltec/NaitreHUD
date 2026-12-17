@@ -3,6 +3,8 @@
 #include "dynarr.h"
 #include <ctype.h>
 #include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -509,7 +511,46 @@ static void usage(void) {
 	exit(2);
 }
 
+/* `hud-msg get|watch|dispatch ...`: talk to the compositor's JSON socket
+ * (Mango-compatible; this is what `mmsg get all-clients` etc. map to). */
+static int32_t socket_mode(int32_t argc, char *argv[]) {
+	const char *path = getenv("MANGO_INSTANCE_SIGNATURE");
+	struct sockaddr_un addr = {.sun_family = AF_UNIX};
+	char line[4096] = "", buf[4096];
+	ssize_t n;
+	int32_t fd;
+
+	if (!path || strlen(path) >= sizeof(addr.sun_path)) {
+		fprintf(stderr, "%s: MANGO_INSTANCE_SIGNATURE is not set\n", argv0);
+		return 1;
+	}
+	for (int32_t i = 1; i < argc; i++)
+		snprintf(line + strlen(line), sizeof(line) - strlen(line), "%s%s",
+				 i > 1 ? " " : "", argv[i]);
+	snprintf(line + strlen(line), sizeof(line) - strlen(line), "\n");
+
+	strcpy(addr.sun_path, path);
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0 || connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+		perror("connect");
+		return 1;
+	}
+	if (write(fd, line, strlen(line)) < 0) {
+		perror("write");
+		return 1;
+	}
+	while ((n = read(fd, buf, sizeof(buf))) > 0) {
+		fwrite(buf, 1, n, stdout);
+		fflush(stdout);
+	}
+	return 0;
+}
+
 int32_t main(int32_t argc, char *argv[]) {
+	argv0 = argv[0];
+	if (argc > 2 && (!strcmp(argv[1], "get") || !strcmp(argv[1], "watch") ||
+					 !strcmp(argv[1], "dispatch")))
+		return socket_mode(argc, argv);
 	ARGBEGIN {
 	case 'q':
 		qflag = 1;

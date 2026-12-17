@@ -385,6 +385,7 @@ struct Client {
 	int32_t allow_csd;
 	int32_t force_maximize;
 	pid_t pid;
+	uint32_t ipc_id; /* stable id exposed over the JSON IPC socket */
 	Client *swallowing, *swallowedby;
 	bool is_clip_to_hide;
 	bool drag_to_tile;
@@ -2101,6 +2102,7 @@ void cleanuplisteners(void) {
 }
 
 void cleanup(void) {
+	ipc_cleanup();
 	cleanuplisteners();
 #ifdef XWAYLAND
 	wlr_xwayland_destroy(xwayland);
@@ -4550,6 +4552,7 @@ run(char *startup_cmd) {
 	if (!socket)
 		die("startup: display_add_socket_auto");
 	setenv("WAYLAND_DISPLAY", socket, 1);
+	ipc_init();
 
 	/* Start the backend. This will enumerate outputs and inputs, become the
 	 * DRM master, etc */
@@ -5087,6 +5090,7 @@ void handle_print_status(struct wl_listener *listener, void *data) {
 
 		dwl_ipc_output_printstatus(m);
 	}
+	ipc_broadcast();
 }
 
 void setup(void) {
