@@ -1,6 +1,6 @@
 # Naitre HUD
 ## Wayland Compositor and Window Manager
-![Nai3/Naitre HUD Logo/Text](https://raw.githubusercontent.com/nixpup/NaitreHUD/refs/heads/main/naitre_logo.png)
+![Nai3/Naitre HUD Logo/Text](https://raw.githubusercontent.com/silrypboltec/NaitreHUD/refs/heads/main/naitre_logo.png)
 
 # Preface
 This is a fork of the [MangoWC](https://github.com/DreamMaoMao/mangowc) Wayland Compositor and Window Manager with a few added features and changes made that I found to be useful or necessary. All credit goes to the creator of [MangoWC](https://github.com/DreamMaoMao/mangowc) [DreamMaoMao](https://github.com/DreamMaoMao).
@@ -13,7 +13,7 @@ Add the following to your `flake.nix`:
   description = "My Flake";
   inputs = {
     naitre = { # Add Naitre Flake Input Here
-      url = "github:nixpup/NaitreHUD";
+      url = "github:silrypboltec/NaitreHUD";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -142,12 +142,12 @@ So invoking `scoller_stack_left` on the selected leftmost window on your desktop
 
 # Demonstrations
 ## Vertical Stacking
-[![Demo Video](https://raw.githubusercontent.com/nixpup/NaitreHUD/refs/heads/main/verticalStackingThumbnail.png)](https://github.com/nixpup/NaitreHUD/blob/main/verticalStackingDemo.mp4)
+[![Demo Video](https://raw.githubusercontent.com/silrypboltec/NaitreHUD/refs/heads/main/verticalStackingThumbnail.png)](https://github.com/silrypboltec/NaitreHUD/blob/main/verticalStackingDemo.mp4)
 **Click the Thumbnail to Download or View the Demo Video**
 
 ## Infinite Layout
-[![Demo Video](https://raw.githubusercontent.com/nixpup/NaitreHUD/refs/heads/main/infiniteLayoutThumbnail.png)](https://github.com/nixpup/NaitreHUD/blob/main/infiniteLayoutDemo.mp4)
+[![Demo Video](https://raw.githubusercontent.com/silrypboltec/NaitreHUD/refs/heads/main/infiniteLayoutThumbnail.png)](https://github.com/silrypboltec/NaitreHUD/blob/main/infiniteLayoutDemo.mp4)
 **Click the Thumbnail to Download or View the Demo Video**
 
 # Information for Noctalia-Shell Users
-To properly use **noctalia-shell** with Naitre HUD you either have to set `env=XDG_CURRENT_DESKTOP,mango` and `env=WINDOW_MANAGER,mango` in your `config.conf`, or use [my custom fork](https://github.com/nixpup/noctalia-shell) of **noctalia-shell** that also works when those variables are set to the default: `naitre`. Do note that you also need to install the *regular* MangoWC Wayland Window Manager when **not** using my noctalia-shell fork, as Naitre HUD doesn't come with the `mmsg` binary, in Naitre HUD this binary is called `hud-msg`.
+To properly use **noctalia-shell** with Naitre HUD you either have to set `env=XDG_CURRENT_DESKTOP,mango` and `env=WINDOW_MANAGER,mango` in your `config.conf`, or use [my custom fork](https://github.com/silrypboltec/noctalia-shell) of **noctalia-shell** that also works when those variables are set to the default: `naitre`. Do note that you also need to install the *regular* MangoWC Wayland Window Manager when **not** using my noctalia-shell fork, as Naitre HUD doesn't come with the `mmsg` binary, in Naitre HUD this binary is called `hud-msg`.
