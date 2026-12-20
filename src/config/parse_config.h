@@ -994,6 +994,10 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
 		func = infinite_move_end;
 	} else if (strcmp(func_name, "infinite_center") == 0) {
 		func = infinite_center;
+	} else if (strcmp(func_name, "infinite_pan") == 0) {
+		func = infinite_pan;
+	} else if (strcmp(func_name, "infinite_zoom") == 0) {
+		func = infinite_zoom;
 	} else if (strcmp(func_name, "togglemaximizescreen") == 0) {
 		func = togglemaximizescreen;
 	} else if (strcmp(func_name, "viewtoleft_have_client") == 0) {

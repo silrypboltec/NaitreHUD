@@ -204,6 +204,11 @@ enum print_event_type {
 	PRINT_ALL = (1 << 17) - 1 // 所有位都设为1
 };
 
+/* Infinite layout camera: screen = world * zoom + (ox, oy). zoom 0 == unset */
+typedef struct {
+	double zoom, ox, oy;
+} InfCam;
+
 typedef struct Pertag Pertag;
 typedef struct Monitor Monitor;
 typedef struct Client Client;
@@ -752,6 +757,11 @@ wlr_scene_tree_snapshot(struct wlr_scene_node *node,
 						struct wlr_scene_tree *parent);
 static bool is_scroller_layout(Monitor *m);
 static bool is_infinite_layout(Monitor *m);
+static void infinite_apply_view(Client *c);
+static void infinite_view_changed(Monitor *m);
+static void infinite_to_world(Monitor *m, double sx, double sy, double *wx,
+							  double *wy);
+static double infinite_zoom_of(Monitor *m);
 static void create_output(struct wlr_backend *backend, void *data);
 static void get_layout_abbr(char *abbr, const char *full_name);
 static void apply_named_scratchpad(Client *target_client);
@@ -895,6 +905,7 @@ static struct {
 #include "config/preset.h"
 
 struct Pertag {
+	InfCam inf_cam[LENGTH(tags) + 1];
 	uint32_t curtag, prevtag;			/* current and previous tag */
 	int32_t nmasters[LENGTH(tags) + 1]; /* number of windows in master area */
 	float mfacts[LENGTH(tags) + 1];		/* mfacts per tag */
@@ -1685,6 +1696,20 @@ axisnotify(struct wl_listener *listener, void *data) {
 
 	mods = mods | hard_mods;
 
+	/* infinite_pan: continuous two-finger scroll pans the canvas */
+	if (selmon && is_infinite_layout(selmon)) {
+		for (ji = 0; ji < config.axis_bindings_count; ji++) {
+			a = &config.axis_bindings[ji];
+			if (a->func == infinite_pan && CLEANMASK(mods) == CLEANMASK(a->mod)) {
+				if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL)
+					apply_infinite_translation(selmon, 0, -event->delta, 0);
+				else
+					apply_infinite_translation(selmon, -event->delta, 0, 0);
+				return;
+			}
+		}
+	}
+
 	if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL)
 		adir = event->delta > 0 ? AxisDown : AxisUp;
 	else
@@ -1694,6 +1719,8 @@ axisnotify(struct wl_listener *listener, void *data) {
 		if (config.axis_bindings_count < 1)
 			break;
 		a = &config.axis_bindings[ji];
+		if (a->func == infinite_zoom || a->func == infinite_pan)
+			continue;
 		if (CLEANMASK(mods) == CLEANMASK(a->mod) && // 按键一致
 			adir == a->dir && a->func) { // 滚轮方向判断一致且处理函数存在
 			if (event->time_msec - axis_apply_time > axis_bind_apply_timeout ||
@@ -1799,8 +1826,33 @@ void swipe_end(struct wl_listener *listener, void *data) {
 										   event->time_msec, event->cancelled);
 }
 
+/* infinite_zoom: a pinch with the bound modifiers zooms the canvas */
+static Monitor *pinch_zoom_mon = NULL;
+static InfCam pinch_cam0;
+
+static bool pinch_is_infinite_zoom(void) {
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
+	uint32_t mods = (kb ? wlr_keyboard_get_modifiers(kb) : 0) |
+					wlr_keyboard_get_modifiers(&kb_group->wlr_group->keyboard);
+
+	if (!selmon || !is_infinite_layout(selmon))
+		return false;
+	for (int32_t i = 0; i < config.axis_bindings_count; i++)
+		if (config.axis_bindings[i].func == infinite_zoom &&
+			CLEANMASK(mods) == CLEANMASK(config.axis_bindings[i].mod))
+			return true;
+	return false;
+}
+
 void pinch_begin(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_pinch_begin_event *event = data;
+
+	if (pinch_is_infinite_zoom()) {
+		pinch_zoom_mon = selmon;
+		pinch_cam0 = selmon->pertag->inf_cam[selmon->pertag->curtag];
+		pinch_cam0.zoom = infinite_zoom_of(selmon);
+		return;
+	}
 
 	// Forward pinch begin event to client
 	wlr_pointer_gestures_v1_send_pinch_begin(pointer_gestures, seat,
@@ -1810,6 +1862,18 @@ void pinch_begin(struct wl_listener *listener, void *data) {
 void pinch_update(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_pinch_update_event *event = data;
 
+	if (pinch_zoom_mon) {
+		InfCam *cam =
+			&pinch_zoom_mon->pertag->inf_cam[pinch_zoom_mon->pertag->curtag];
+		double z = MIN(4.0, MAX(0.1, pinch_cam0.zoom * event->scale));
+		/* keep the canvas point under the cursor fixed */
+		cam->zoom = z;
+		cam->ox = cursor->x - (cursor->x - pinch_cam0.ox) * z / pinch_cam0.zoom;
+		cam->oy = cursor->y - (cursor->y - pinch_cam0.oy) * z / pinch_cam0.zoom;
+		infinite_view_changed(pinch_zoom_mon);
+		return;
+	}
+
 	// Forward pinch update event to client
 	wlr_pointer_gestures_v1_send_pinch_update(
 		pointer_gestures, seat, event->time_msec, event->dx, event->dy,
@@ -1818,6 +1882,11 @@ void pinch_update(struct wl_listener *listener, void *data) {
 
 void pinch_end(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_pinch_end_event *event = data;
+
+	if (pinch_zoom_mon) {
+		pinch_zoom_mon = NULL;
+		return;
+	}
 
 	// Forward pinch end event to client
 	wlr_pointer_gestures_v1_send_pinch_end(pointer_gestures, seat,
@@ -4001,38 +4070,12 @@ void motionabsolute(struct wl_listener *listener, void *data) {
 
 void apply_infinite_translation(Monitor *m, double dx, double dy,
 								uint32_t time) {
-	Client *c = NULL;
-	int32_t delta_x = (int32_t)round(dx);
-	int32_t delta_y = (int32_t)round(dy);
-
-	if (!m || (!delta_x && !delta_y) || !is_infinite_layout(m))
+	if (!m || (!dx && !dy) || !is_infinite_layout(m))
 		return;
-
-	if (time && last_apply_drap_time != 0 &&
-		time - last_apply_drap_time <= drag_refresh_interval) {
-		return;
-	}
-
-	wl_list_for_each(c, &clients, link) {
-		if (!VISIBLEON(c, m) || client_is_unmanaged(c))
-			continue;
-		if (c->isfullscreen || c->ismaximizescreen)
-			continue;
-
-		c->geom.x += delta_x;
-		c->geom.y += delta_y;
-		// Keep float_geom fully in sync with geom (including width/height)
-		// This ensures windows moved outside the view preserve their complete geometry
-		c->float_geom.x = c->geom.x;
-		c->float_geom.y = c->geom.y;
-		c->float_geom.width = c->geom.width;
-		c->float_geom.height = c->geom.height;
-		c->iscustompos = 1;
-		c->iscustomsize = 1;
-		resize(c, c->geom, 0);
-	}
-
-	last_apply_drap_time = time;
+	InfCam *cam = &m->pertag->inf_cam[m->pertag->curtag];
+	cam->ox += dx;
+	cam->oy += dy;
+	infinite_view_changed(m);
 }
 
 void motionnotify(uint32_t time, struct wlr_input_device *device, double dx,
@@ -4113,21 +4156,25 @@ void motionnotify(uint32_t time, struct wlr_input_device *device, double dx,
 	if (cursor_mode == CurMove) {
 		/* Move the grabbed client to the new position. */
 		grabc->iscustomsize = 1;
+		double wx = cursor->x, wy = cursor->y;
+		infinite_to_world(grabc->mon, cursor->x, cursor->y, &wx, &wy);
 		grabc->float_geom =
-			(struct wlr_box){.x = (int32_t)round(cursor->x) - grabcx,
-							 .y = (int32_t)round(cursor->y) - grabcy,
+			(struct wlr_box){.x = (int32_t)round(wx) - grabcx,
+							 .y = (int32_t)round(wy) - grabcy,
 							 .width = grabc->geom.width,
 							 .height = grabc->geom.height};
 		resize(grabc, grabc->float_geom, 1);
 		return;
 	} else if (cursor_mode == CurResize) {
 		if (grabc->isfloating) {
+			double wx = cursor->x, wy = cursor->y;
+			infinite_to_world(grabc->mon, cursor->x, cursor->y, &wx, &wy);
 			grabc->iscustomsize = 1;
 			grabc->float_geom = (struct wlr_box){
 				.x = grabc->geom.x,
 				.y = grabc->geom.y,
-				.width = (int32_t)round(cursor->x) - grabc->geom.x,
-				.height = (int32_t)round(cursor->y) - grabc->geom.y};
+				.width = (int32_t)round(wx) - grabc->geom.x,
+				.height = (int32_t)round(wy) - grabc->geom.y};
 			if (last_apply_drap_time == 0 ||
 				time - last_apply_drap_time > drag_refresh_interval) {
 				resize(grabc, grabc->float_geom, 1);

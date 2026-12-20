@@ -122,6 +122,8 @@ And then configure the necessary keybinds:
 bind=Alt,Tab,infinite_move_start
 bindr=Alt,Tab,infinite_move_end
 bind=Alt+Shift,c,infinite_center
+axisbind=Alt,UP,infinite_pan
+axisbind=Alt,UP,infinite_zoom
 ```
 
 The new keybind configuration option `bindr` can check for the release of a key, allowing you to, like in this example, **hold down** the `Alt+Tab` key combination to move the users view of the infinite desktop with their mouse, and stop moving on release of the keybind.
@@ -130,6 +132,8 @@ The new keybind configuration option `bindr` can check for the release of a key,
 1. `infinite_move_start` - On key press, enter view movement mode.
 2. `infinite_move_end` - (When used with `bindr` ...) on key release, exit the view movement mode.
 3. `infinite_center` - Move and center the users desktop view on the currently selected window.
+4. `infinite_pan` - (via `axisbind`) modifier + two-finger touchpad scroll pans the canvas. The direction field is ignored.
+5. `infinite_zoom` - (via `axisbind`) modifier + two-finger pinch zooms the canvas (0.1x to 4x) around the cursor. The direction field is ignored.
 
 ## Stacker Looping
 In your `~/.config/naitre/config.conf`, there is now a new option called `stacker_loop` that can be set to either `1` (true/enable) or `0` (false/disable), which looks like this:

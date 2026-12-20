@@ -354,17 +354,29 @@ int32_t moveresize(const Arg *arg) {
 	switch (cursor_mode = arg->ui) {
 	case CurMove:
 
-		grabcx = cursor->x - grabc->geom.x;
-		grabcy = cursor->y - grabc->geom.y;
+		{
+			double wx = cursor->x, wy = cursor->y;
+			infinite_to_world(grabc->mon, cursor->x, cursor->y, &wx, &wy);
+			grabcx = wx - grabc->geom.x;
+			grabcy = wy - grabc->geom.y;
+		}
 		wlr_cursor_set_xcursor(cursor, cursor_mgr, "grab");
 		break;
 	case CurResize:
 		/* Doesn't work for X11 output - the next absolute motion event
 		 * returns the cursor to where it started */
 		if (grabc->isfloating) {
-			wlr_cursor_warp_closest(cursor, NULL,
-									grabc->geom.x + grabc->geom.width,
-									grabc->geom.y + grabc->geom.height);
+			{
+				InfCam *cam = &grabc->mon->pertag->inf_cam[grabc->mon->pertag->curtag];
+				double z = infinite_zoom_of(grabc->mon);
+				bool inf = is_infinite_layout(grabc->mon);
+				wlr_cursor_warp_closest(
+					cursor, NULL,
+					(grabc->geom.x + grabc->geom.width) * (inf ? z : 1) +
+						(inf ? cam->ox : 0),
+					(grabc->geom.y + grabc->geom.height) * (inf ? z : 1) +
+						(inf ? cam->oy : 0));
+			}
 			wlr_cursor_set_xcursor(cursor, cursor_mgr, "bottom_right_corner");
 		} else {
 			wlr_cursor_set_xcursor(cursor, cursor_mgr, "grab");
@@ -421,12 +433,19 @@ int32_t infinite_center(const Arg *arg) {
 		return 0;
 
 	Client *c = selmon->sel;
-	double dx = (double)(selmon->w.width - c->geom.width) / 2 - c->geom.x;
-	double dy = (double)(selmon->w.height - c->geom.height) / 2 - c->geom.y;
+	InfCam *cam = &selmon->pertag->inf_cam[selmon->pertag->curtag];
+	double z = infinite_zoom_of(selmon);
 
-	apply_infinite_translation(selmon, dx, dy, 0);
+	cam->zoom = z;
+	cam->ox = selmon->w.x + selmon->w.width / 2.0 - (c->geom.x + c->geom.width / 2.0) * z;
+	cam->oy = selmon->w.y + selmon->w.height / 2.0 - (c->geom.y + c->geom.height / 2.0) * z;
+	infinite_view_changed(selmon);
 	return 0;
 }
+
+/* Handled in axisnotify()/pinch_*(): the binding only selects modifiers. */
+int32_t infinite_pan(const Arg *arg) { return 0; }
+int32_t infinite_zoom(const Arg *arg) { return 0; }
 
 int32_t movewin(const Arg *arg) {
 	Client *c = NULL;

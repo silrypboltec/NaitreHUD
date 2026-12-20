@@ -121,6 +121,13 @@ void xytonode(double x, double y, struct wlr_surface **psurface, Client **pc,
 		}
 	}
 
+	/* Scene coordinates are in zoomed space; clients expect surface space. */
+	if (surface && c && nx && ny && c->mon && is_infinite_layout(c->mon)) {
+		double z = infinite_zoom_of(c->mon);
+		*nx /= z;
+		*ny /= z;
+	}
+
 	if (psurface)
 		*psurface = surface;
 	if (pc)
