@@ -12,11 +12,19 @@
 #include <wayland-client.h>
 #include <wayland-util.h>
 
-#define die(fmt, ...)                                                          \
+#define die(fmt, ...) \
+	do { \
+		fprintf(stderr, fmt "\n", ##__VA_ARGS__); \
+		exit(EXIT_FAILURE); \
+	} while (0)
+
+/*
+#define die(fmt, ...)                                                 \
 	do {                                                                       \
 		fprintf(stderr, fmt "\n", ##__VA_ARGS__);                              \
 		exit(EXIT_FAILURE);                                                    \
 	} while (0)
+*/
 
 char *argv0;
 
@@ -69,6 +77,7 @@ static DYNARR_DEF(struct output) outputs;
 static struct wl_display *display;
 static struct zdwl_ipc_manager_v2 *dwl_ipc_manager;
 
+// Define a dedicated empty function for each callback.
 // 为每个回调定义专用的空函数
 static void noop_geometry(void *data, struct wl_output *wl_output, int32_t x,
 						  int32_t y, int32_t physical_width,
@@ -87,12 +96,13 @@ static void noop_scale(void *data, struct wl_output *wl_output,
 static void noop_description(void *data, struct wl_output *wl_output,
 							 const char *description) {}
 
+// Convert n to a 9-digit binary string and store the result in buf (at least length 10).
 // 将 n 转换为 9 位二进制字符串，结果存入 buf（至少长度 10）
 void bin_str_9bits(char *buf, uint32_t n) {
 	for (int32_t i = 8; i >= 0; i--) {
 		*buf++ = ((n >> i) & 1) ? '1' : '0';
 	}
-	*buf = '\0'; // 字符串结尾
+	*buf = '\0'; // 字符串结尾 (End of String)
 }
 
 static void dwl_ipc_tags(void *data,
@@ -154,6 +164,7 @@ static void dwl_ipc_output_tag(void *data,
 	if (clients > 0)
 		occ |= 1 << tag;
 
+  // Accumulate the total number of clients for all tags.
 	// 累计所有 tag 的 clients 总数
 	total_clients += clients;
 
@@ -501,27 +512,52 @@ static const struct wl_registry_listener registry_listener = {
 };
 
 static void usage(void) {
-	fprintf(stderr,
-			"usage:"
-			"\t%s [-OTLq]\n"
-			"\t%s [-o <output>] -s [-t <tags>] [-l <layout>] [-c <tags>] [-d "
-			"<cmd>,<arg1>,<arg2>,<arg3>,<arg4>,<arg5>]\n"
-			"\t%s [-o <output>] (-g | -w) [-OotlcvmfxekbA]\n",
-			argv0, argv0, argv0);
-	exit(2);
+  fprintf(stderr,
+          "Usage:\t%s (-g | -w) [options]\n"
+          "      \t%s [set options]\n\n"
+          "Read, watch, or update state through the dwl IPC interface. Use -g to\n"
+          "fetch state or -w to watch for updates. Without either, setting an\n"
+          "option selects set mode.\n\n"
+          "Example options are:\n"
+          "  \t%s get <all-clients, ...>\n"
+          "  \t%s dispatch <togglefloating, ...>\n"
+          "  \t%s watch <clients, ...>\n\n"
+          "Set options:\n"
+          "  -t TAGSET       Set the tag set\n"
+          "  -l LAYOUT       Set the layout\n"
+          "  -c CLIENT_TAGS  Set client tags\n"
+          "  -d COMMAND      Dispatch a command; comma-separated arguments are supported\n"
+          "  -o [OUTPUT]     Specify an output name\n\n"
+          "Get options:\n"
+          "  -O -T -L -v -m -f -x -e -k -b -A\n"
+          "                  Select state fields to retrieve\n"
+          "  -o [OUTPUT]     Specify an output name\n\n"
+          "Options that take values require an argument in set mode. See the\n"
+          "dwl IPC documentation for details on available state fields and commands.\n",
+      argv0, argv0, argv0, argv0, argv0);
+  exit(2);
 }
 
 /* `hud-msg get|watch|dispatch ...`: talk to the compositor's JSON socket
  * (Mango-compatible; this is what `mmsg get all-clients` etc. map to). */
 static int32_t socket_mode(int32_t argc, char *argv[]) {
-	const char *path = getenv("MANGO_INSTANCE_SIGNATURE");
 	struct sockaddr_un addr = {.sun_family = AF_UNIX};
+
+  const char *path = getenv("NAITRE_INSTANCE_SIGNATURE");
+  if (!path || strlen(path) >= sizeof(addr.sun_path)) {
+    path = getenv("MANGO_INSTANCE_SIGNATURE");
+  }
+
+  // Old MANGO_INSTANCE_SIGNATURE Environment Variable fetcher:
+	//   const char *path = getenv("MANGO_INSTANCE_SIGNATURE");
+  // Moved this above the conditional if path variable declaration:
+	//   struct sockaddr_un addr = {.sun_family = AF_UNIX};
 	char line[4096] = "", buf[4096];
 	ssize_t n;
 	int32_t fd;
 
 	if (!path || strlen(path) >= sizeof(addr.sun_path)) {
-		fprintf(stderr, "%s: MANGO_INSTANCE_SIGNATURE is not set\n", argv0);
+		fprintf(stderr, "%s: NAITRE_INSTANCE_SIGNATURE and MANGO_INSTANCE_SIGNATURE are not set!\n", argv0);
 		return 1;
 	}
 	for (int32_t i = 1; i < argc; i++)
