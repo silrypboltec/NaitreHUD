@@ -443,6 +443,26 @@ int32_t infinite_center(const Arg *arg) {
 	return 0;
 }
 
+int32_t infinite_call_window(const Arg *arg) {
+	if (!selmon || !selmon->sel || !is_infinite_layout(selmon))
+		return 0;
+
+	Client *c = selmon->sel;
+	if (c->isfullscreen || c->ismaximizescreen)
+		return 0;
+
+	double cx = selmon->w.x + selmon->w.width / 2.0;
+	double cy = selmon->w.y + selmon->w.height / 2.0;
+	infinite_to_world(selmon, cx, cy, &cx, &cy);
+
+	c->iscustompos = 1;
+	c->float_geom = c->geom;
+	c->float_geom.x = (int32_t)round(cx - c->geom.width / 2.0);
+	c->float_geom.y = (int32_t)round(cy - c->geom.height / 2.0);
+	resize(c, c->float_geom, 0);
+	return 0;
+}
+
 int32_t infinimap(const Arg *arg) {
 	Monitor *m;
 	infinimap_on = !infinimap_on;

@@ -75,6 +75,7 @@ int32_t infinite_move_end(const Arg *arg);
 int32_t infinite_center(const Arg *arg);
 int32_t infinite_pan(const Arg *arg);
 int32_t infinimap(const Arg *arg);
+int32_t infinite_call_window(const Arg *arg);
 int32_t infinite_zoom(const Arg *arg);
 int32_t scroller_stack_left(const Arg *arg);
 int32_t scroller_stack_right(const Arg *arg);
