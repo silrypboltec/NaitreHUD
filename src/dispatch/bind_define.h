@@ -443,6 +443,14 @@ int32_t infinite_center(const Arg *arg) {
 	return 0;
 }
 
+int32_t infinimap(const Arg *arg) {
+	Monitor *m;
+	infinimap_on = !infinimap_on;
+	wl_list_for_each(m, &mons, link) m->infinimap_sig = 0;
+	request_fresh_all_monitors();
+	return 0;
+}
+
 /* Handled in axisnotify()/pinch_*(): the binding only selects modifiers. */
 int32_t infinite_pan(const Arg *arg) { return 0; }
 int32_t infinite_zoom(const Arg *arg) { return 0; }

@@ -1,3 +1,105 @@
+#define MAP_W 240
+#define MAP_H 160
+#define MAP_PAD 8
+#define MAP_MARGIN 16
+
+static uint64_t infinimap_mix(uint64_t h, double v) {
+	int64_t i = (int64_t)llround(v);
+	return (h ^ (uint64_t)i) * 1099511628211ULL;
+}
+
+static void infinimap_rect(struct wlr_scene_tree *t, int32_t x, int32_t y,
+						   int32_t w, int32_t h, float r, float g, float b,
+						   float a) {
+	/* wlr_scene_rect colors are premultiplied */
+	float col[4] = {r * a, g * a, b * a, a};
+	struct wlr_scene_rect *rc =
+		wlr_scene_rect_create(t, MAX(1, w), MAX(1, h), col);
+	wlr_scene_node_set_position(&rc->node, x, y);
+}
+
+/* Translucent overview of every window on the canvas, bottom-right corner.
+ * Rebuilt only when the camera/windows change (signature), so idle frames
+ * stay undamaged. The tree lives outside layers[] so it never takes pointer
+ * focus. */
+void infinimap_update(Monitor *m) {
+	Client *c;
+	bool show = infinimap_on && is_infinite_layout(m);
+
+	if (!m->infinimap) {
+		if (!show)
+			return;
+		m->infinimap = wlr_scene_tree_create(&scene->tree);
+		wlr_scene_node_place_below(&m->infinimap->node,
+								   &layers[LyrBlock]->node);
+	}
+	wlr_scene_node_set_enabled(&m->infinimap->node, show);
+	if (!show)
+		return;
+
+	InfCam *cam = &m->pertag->inf_cam[m->pertag->curtag];
+	double z = infinite_zoom_of(m);
+	double vx = (m->w.x - cam->ox) / z, vy = (m->w.y - cam->oy) / z;
+	double vw = m->w.width / z, vh = m->w.height / z;
+	double x0 = vx, y0 = vy, x1 = vx + vw, y1 = vy + vh;
+	uint64_t sig = 14695981039346656037ULL;
+
+	sig = infinimap_mix(infinimap_mix(sig, m->w.x), m->w.y);
+	sig = infinimap_mix(infinimap_mix(sig, m->w.width), m->w.height);
+	sig = infinimap_mix(infinimap_mix(sig, vx * 8), vy * 8);
+	sig = infinimap_mix(infinimap_mix(sig, vw * 8), vh * 8);
+	wl_list_for_each(c, &clients, link) {
+		if (!VISIBLEON(c, m) || client_is_unmanaged(c))
+			continue;
+		x0 = MIN(x0, c->geom.x);
+		y0 = MIN(y0, c->geom.y);
+		x1 = MAX(x1, c->geom.x + c->geom.width);
+		y1 = MAX(y1, c->geom.y + c->geom.height);
+		sig = infinimap_mix(infinimap_mix(sig, c->geom.x), c->geom.y);
+		sig = infinimap_mix(infinimap_mix(sig, c->geom.width), c->geom.height);
+		sig = infinimap_mix(sig, c == m->sel);
+	}
+	sig |= 1; /* never 0 */
+	if (sig == m->infinimap_sig)
+		return;
+	m->infinimap_sig = sig;
+
+	struct wlr_scene_node *n, *tmp;
+	wl_list_for_each_safe(n, tmp, &m->infinimap->children, link)
+		wlr_scene_node_destroy(n);
+
+	double s = MIN((MAP_W - 2.0 * MAP_PAD) / (x1 - x0),
+				   (MAP_H - 2.0 * MAP_PAD) / (y1 - y0));
+	int32_t mw = (int32_t)ceil((x1 - x0) * s) + 2 * MAP_PAD;
+	int32_t mh = (int32_t)ceil((y1 - y0) * s) + 2 * MAP_PAD;
+
+	wlr_scene_node_set_position(&m->infinimap->node,
+								m->w.x + m->w.width - mw - MAP_MARGIN,
+								m->w.y + m->w.height - mh - MAP_MARGIN);
+	infinimap_rect(m->infinimap, 0, 0, mw, mh, 0, 0, 0, 0.35f);
+
+	wl_list_for_each(c, &clients, link) {
+		if (!VISIBLEON(c, m) || client_is_unmanaged(c))
+			continue;
+		bool sel = c == m->sel;
+		infinimap_rect(m->infinimap,
+					   MAP_PAD + (int32_t)round((c->geom.x - x0) * s),
+					   MAP_PAD + (int32_t)round((c->geom.y - y0) * s),
+					   (int32_t)round(c->geom.width * s),
+					   (int32_t)round(c->geom.height * s), sel ? 0.3f : 1,
+					   sel ? 0.6f : 1, 1, sel ? 0.7f : 0.45f);
+	}
+
+	/* viewport outline */
+	int32_t rx = MAP_PAD + (int32_t)round((vx - x0) * s);
+	int32_t ry = MAP_PAD + (int32_t)round((vy - y0) * s);
+	int32_t rw = (int32_t)round(vw * s), rh = (int32_t)round(vh * s);
+	infinimap_rect(m->infinimap, rx, ry, rw, 1, 1, 1, 1, 0.9f);
+	infinimap_rect(m->infinimap, rx, ry + rh - 1, rw, 1, 1, 1, 1, 0.9f);
+	infinimap_rect(m->infinimap, rx, ry, 1, rh, 1, 1, 1, 0.9f);
+	infinimap_rect(m->infinimap, rx + rw - 1, ry, 1, rh, 1, 1, 1, 0.9f);
+}
+
 double infinite_zoom_of(Monitor *m) {
 	double z = m->pertag->inf_cam[m->pertag->curtag].zoom;
 	return z > 0 ? z : 1.0;

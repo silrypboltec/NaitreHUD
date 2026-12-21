@@ -994,6 +994,8 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
 		func = infinite_move_end;
 	} else if (strcmp(func_name, "infinite_center") == 0) {
 		func = infinite_center;
+	} else if (strcmp(func_name, "infinimap") == 0) {
+		func = infinimap;
 	} else if (strcmp(func_name, "infinite_pan") == 0) {
 		func = infinite_pan;
 	} else if (strcmp(func_name, "infinite_zoom") == 0) {

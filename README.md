@@ -134,6 +134,7 @@ The new keybind configuration option `bindr` can check for the release of a key,
 3. `infinite_center` - Move and center the users desktop view on the currently selected window.
 4. `infinite_pan` - (via `axisbind`) modifier + two-finger touchpad scroll pans the canvas. The direction field is ignored.
 5. `infinite_zoom` - (via `axisbind`) modifier + two-finger pinch zooms the canvas (0.1x to 4x) around the cursor. The direction field is ignored.
+6. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
 
 ## Stacker Looping
 In your `~/.config/naitre/config.conf`, there is now a new option called `stacker_loop` that can be set to either `1` (true/enable) or `0` (false/disable), which looks like this:

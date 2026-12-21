@@ -491,6 +491,8 @@ typedef struct {
 
 struct Monitor {
 	struct wl_list link;
+	struct wlr_scene_tree *infinimap; /* infinite layout minimap */
+	uint64_t infinimap_sig;		  /* last drawn state, 0 = redraw */
 	struct wlr_output *wlr_output;
 	struct wlr_scene_output *scene_output;
 	struct wlr_output_state pending;
@@ -758,6 +760,8 @@ wlr_scene_tree_snapshot(struct wlr_scene_node *node,
 static bool is_scroller_layout(Monitor *m);
 static bool is_infinite_layout(Monitor *m);
 static void infinite_apply_view(Client *c);
+static void infinimap_update(Monitor *m);
+static bool infinimap_on = false;
 static void infinite_view_changed(Monitor *m);
 static void infinite_to_world(Monitor *m, double sx, double sy, double *wx,
 							  double *wy);
@@ -2215,6 +2219,8 @@ void cleanupmon(struct wl_listener *listener, void *data) {
 	wlr_ext_workspace_group_handle_v1_destroy(m->ext_group);
 	cleanup_workspaces_by_monitor(m);
 
+	if (m->infinimap)
+		wlr_scene_node_destroy(&m->infinimap->node);
 	wl_list_remove(&m->destroy.link);
 	wl_list_remove(&m->frame.link);
 	wl_list_remove(&m->link);
@@ -4381,6 +4387,7 @@ void rendermon(struct wl_listener *listener, void *data) {
 		return;
 
 	frame_allow_tearing = check_tearing_frame_allow(m);
+	infinimap_update(m);
 
 	// 绘制层和淡出效果
 	for (i = 0; i < LENGTH(m->layers); i++) {
