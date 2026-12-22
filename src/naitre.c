@@ -401,6 +401,8 @@ struct Client {
 	int32_t nofadeout;
 	int32_t no_force_center;
 	int32_t isunglobal;
+	int32_t shield_when_capture; /* covered with black while captured */
+	struct wlr_scene_rect *shield;
 	float focused_opacity;
 	float unfocused_opacity;
 	char oldmonname[128];
@@ -762,6 +764,9 @@ static bool is_infinite_layout(Monitor *m);
 static void infinite_apply_view(Client *c);
 static void infinimap_update(Monitor *m);
 static bool infinimap_on = false;
+static int32_t active_capture_count = 0; /* live capture sessions/frames */
+static void capture_track_init(struct wl_display *display);
+static void client_draw_shield(Client *c, struct ivec2 off);
 static void infinite_view_changed(Monitor *m);
 static void infinite_to_world(Monitor *m, double sx, double sy, double *wx,
 							  double *wy);
@@ -982,6 +987,7 @@ static struct wlr_xwayland *xwayland;
 #include "layout/horizontal.h"
 #include "layout/vertical.h"
 #include "layout/infinite.h"
+#include "ext-protocol/capture-shield.h"
 
 void client_change_mon(Client *c, Monitor *m) {
 	setmon(c, m, c->tags, true);
@@ -1274,6 +1280,7 @@ static void apply_rule_properties(Client *c, const ConfigWinRule *r) {
 	APPLY_INT_PROP(c, r, ignore_minimize);
 	APPLY_INT_PROP(c, r, isnosizehint);
 	APPLY_INT_PROP(c, r, isunglobal);
+	APPLY_INT_PROP(c, r, shield_when_capture);
 	APPLY_INT_PROP(c, r, noblur);
 	APPLY_INT_PROP(c, r, allow_shortcuts_inhibit);
 
@@ -3841,6 +3848,7 @@ void init_client_properties(Client *c) {
 	c->isnosizehint = 0;
 	c->isnoradius = 0;
 	c->isnoshadow = 0;
+	c->shield_when_capture = 0;
 	c->ignore_maximize = 1;
 	c->ignore_minimize = 1;
 	c->iscustomsize = 0;
@@ -3918,6 +3926,12 @@ mapnotify(struct wl_listener *listener, void *data) {
 	c->border = wlr_scene_rect_create(c->scene, 0, 0,
 									  c->isurgent ? urgentcolor : bordercolor);
 	wlr_scene_node_lower_to_bottom(&c->border->node);
+
+	/* Opaque cover drawn above the surface while a capture client is active.
+	 * Stays input-active so xytonode() maps it back to the client. */
+	c->shield = wlr_scene_rect_create(c->scene, 0, 0, (float[4]){0, 0, 0, 1});
+	wlr_scene_node_lower_to_bottom(&c->shield->node);
+	wlr_scene_node_set_enabled(&c->shield->node, false);
 	wlr_scene_node_set_position(&c->border->node, 0, 0);
 	wlr_scene_rect_set_corner_radius(c->border, border_radius,
 									 border_radius_location_default);
@@ -5232,6 +5246,7 @@ void setup(void) {
 	wlr_screencopy_manager_v1_create(dpy);
 	wlr_ext_image_copy_capture_manager_v1_create(dpy, 1);
 	wlr_ext_output_image_capture_source_manager_v1_create(dpy, 1);
+	capture_track_init(dpy);
 	wlr_data_control_manager_v1_create(dpy);
 	wlr_data_device_manager_create(dpy);
 	wlr_primary_selection_v1_device_manager_create(dpy);

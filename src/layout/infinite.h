@@ -164,6 +164,11 @@ void infinite_apply_view(Client *c) {
 					   .corner_radius = border_radius,
 					   .corners = set_client_corner_location(c)});
 
+	if (c->shield && c->shield->node.enabled) {
+		wlr_scene_node_set_position(&c->shield->node, bw, bw);
+		wlr_scene_rect_set_size(c->shield, GEZERO(w - 2 * bw), GEZERO(h - 2 * bw));
+	}
+
 	if (z != 1.0) {
 		wlr_scene_node_set_enabled(&c->shadow->node, false);
 		wlr_scene_node_for_each_buffer(&c->scene_surface->node,

@@ -518,7 +518,7 @@ void client_apply_clip(Client *c, float factor) {
 
 	struct wlr_box clip_box;
 	bool should_render_client_surface = false;
-	struct ivec2 offset;
+	struct ivec2 offset = {0};
 	BufferData buffer_data;
 
 	enum corner_location current_corner_location =
@@ -539,6 +539,7 @@ void client_apply_clip(Client *c, float factor) {
 
 		apply_border(c);
 		client_draw_shadow(c);
+		client_draw_shield(c, offset);
 
 		// For infinite layout, always render even if outside monitor bounds
 		if (!is_infinite_layout(c->mon) && 
@@ -581,6 +582,7 @@ void client_apply_clip(Client *c, float factor) {
 	// 应用窗口装饰
 	apply_border(c);
 	client_draw_shadow(c);
+	client_draw_shield(c, offset);
 
 	// 如果窗口剪切区域已经剪切到0，则不渲染窗口表面
 	// For infinite layout, always render the surface even if outside monitor bounds
@@ -770,6 +772,10 @@ void client_animation_next_tick(Client *c) {
 void init_fadeout_client(Client *c) {
 
 	if (!c->mon || client_is_unmanaged(c))
+		return;
+
+	/* a close snapshot would show the window's content to the capture */
+	if (c->shield_when_capture && active_capture_count > 0)
 		return;
 
 	if (!c->scene) {

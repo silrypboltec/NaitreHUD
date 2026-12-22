@@ -101,8 +101,15 @@ void xytonode(double x, double y, struct wlr_surface **psurface, Client **pc,
 						  wlr_scene_buffer_from_node(node))
 						  ->surface;
 		else if (node->type == WLR_SCENE_NODE_RECT) {
-			surface = NULL;
-			break;
+			/* a shielded client's cover still belongs to that client */
+			Client *sc = node->parent ? node->parent->node.data : NULL;
+			if (sc && sc->type != LayerShell && sc->shield &&
+				node == &sc->shield->node) {
+				surface = client_surface(sc);
+			} else {
+				surface = NULL;
+				break;
+			}
 		}
 
 		/*  start from the topmost layer,

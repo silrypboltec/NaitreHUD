@@ -137,6 +137,13 @@ The new keybind configuration option `bindr` can check for the release of a key,
 6. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
 7. `infinite_call_window` - Move the focused window to the center of the current view. New windows on an infinite workspace also spawn at the view center.
 
+## Hiding Windows From Screen Capture (`shield_when_capture`)
+Modeled on Mango's feature of the same name. A window rule can cover a window with an opaque black rect whenever a capture client is active:
+```
+windowrule=appid:org.kde.dolphin,shield_when_capture:1
+```
+`isprivate:1` is accepted as an alias. While a screenshot tool or screen share is running, matching windows are black, **on your screen too**, because the shield is part of the scene that gets captured. It is removed again when the capture ends. Active captures are detected by counting live `ext-image-copy-capture` sessions, `wlr-screencopy` frames and `wlr-export-dmabuf` frames. Not covered: popups of shielded windows, and layer-shell surfaces (no layerrule yet).
+
 ## Stacker Looping
 In your `~/.config/naitre/config.conf`, there is now a new option called `stacker_loop` that can be set to either `1` (true/enable) or `0` (false/disable), which looks like this:
 ```

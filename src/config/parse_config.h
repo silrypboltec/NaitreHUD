@@ -71,6 +71,7 @@ typedef struct {
 	int32_t istagsilent;
 	int32_t isnamedscratchpad;
 	int32_t isunglobal;
+	int32_t shield_when_capture;
 	int32_t isglobal;
 	int32_t isoverlay;
 	int32_t allow_shortcuts_inhibit;
@@ -1749,6 +1750,7 @@ void parse_option(Config *config, char *key, char *value) {
 		rule->istagsilent = -1;
 		rule->isnamedscratchpad = -1;
 		rule->isunglobal = -1;
+		rule->shield_when_capture = -1;
 		rule->isglobal = -1;
 		rule->isoverlay = -1;
 		rule->allow_shortcuts_inhibit = -1;
@@ -1845,6 +1847,9 @@ void parse_option(Config *config, char *key, char *value) {
 					rule->isnamedscratchpad = atoi(val);
 				} else if (strcmp(key, "isunglobal") == 0) {
 					rule->isunglobal = atoi(val);
+				} else if (strcmp(key, "shield_when_capture") == 0 ||
+						   strcmp(key, "isprivate") == 0) {
+					rule->shield_when_capture = CLAMP_INT(atoi(val), 0, 1);
 				} else if (strcmp(key, "isglobal") == 0) {
 					rule->isglobal = atoi(val);
 				} else if (strcmp(key, "scroller_proportion_single") == 0) {
