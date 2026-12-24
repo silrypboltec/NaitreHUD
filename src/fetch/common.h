@@ -96,11 +96,16 @@ void xytonode(double x, double y, struct wlr_surface **psurface, Client **pc,
 		if (!node->enabled)
 			continue;
 
-		if (node->type == WLR_SCENE_NODE_BUFFER)
-			surface = wlr_scene_surface_try_from_buffer(
-						  wlr_scene_buffer_from_node(node))
-						  ->surface;
-		else if (node->type == WLR_SCENE_NODE_RECT) {
+		if (node->type == WLR_SCENE_NODE_BUFFER) {
+			struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(
+				wlr_scene_buffer_from_node(node));
+			if (!ss) { /* a cell prompt: part of the client, but no surface */
+				for (pnode = node; pnode && !c; pnode = &pnode->parent->node)
+					c = pnode->data;
+				break;
+			}
+			surface = ss->surface;
+		} else if (node->type == WLR_SCENE_NODE_RECT) {
 			/* a shielded client's cover still belongs to that client */
 			Client *sc = node->parent ? node->parent->node.data : NULL;
 			if (sc && sc->type != LayerShell && sc->shield &&

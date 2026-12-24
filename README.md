@@ -166,6 +166,21 @@ The new keybind configuration option `bindr` can check for the release of a key,
 4. `infinite_call_window` - Move the focused window to the center of the current view. New windows on an infinite workspace also spawn at the view center.
 5. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
 
+## Cell Prompts
+
+Inspired by [Pipeworld](https://arcan-fe.com/2021/04/12/introducing-pipeworld/) for Arcan, every window can show a small numbered command prompt in its top-left corner, such as `brave[1]:` or `kitty[4]:`. Toggle the prompts on or off with:
+```
+bind=Alt,t,toggle_cell_prompt
+```
+
+While the prompts are visible, the keyboard goes to the prompt of the focused window. Click into a window (or press `Escape` in an empty prompt) to type into the window itself, and click a prompt to use it again. The colors follow `focuscolor` and `bordercolor`. Windows are numbered in the order they were opened, across all workspaces, and closing one closes the gap in the numbering.
+
+### Commands
+1. `exit` - Close the window.
+2. `12 + 13` - Calculate. Supports `+ - * / %`, decimals and parentheses, e.g. `(1*10)*(2.5*4)`.
+3. `read` - Extract the text visible in the window into a box next to the prompt, which can be dragged and dropped into any application that accepts text. Uses OCR, so it requires [tesseract](https://github.com/tesseract-ocr/tesseract) with English data (included in the Nix package).
+4. `type <cell> <text>` - Type text into another window, e.g. `type 2 "Hello World"`. Inside quotes, `\n` presses Return and `\t` presses Tab.
+
 ## Hiding Windows From Screen Capture
 
 https://github.com/user-attachments/assets/9f73f566-383e-4abf-b47f-82aa09d031f9
