@@ -1,7 +1,7 @@
 [Desktop Entry]
 Encoding=UTF-8
-Name=Naitre HUD
-Comment=Naitre HUD Wayland WM
+Name=NaitreHUD
+Comment=NaitreHUD Wayland Compositor and Window Manager
 Exec=naitre
-Icon=mango
+Icon=naitre
 Type=Application

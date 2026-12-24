@@ -148,4 +148,5 @@ executable('hud-msg',
 
 desktop_install_dir = join_paths(prefix, 'share/wayland-sessions')
 install_data('naitre.desktop', install_dir : desktop_install_dir)
+install_data('assets/naitre-transparency-256.png', rename : 'naitre.png', install_dir : join_paths(prefix, 'share/icons/hicolor/256x256/apps'))
 install_data('config.conf', install_dir : join_paths(sysconfdir, 'naitre'))
