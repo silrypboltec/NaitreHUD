@@ -391,6 +391,7 @@ struct Client {
 	int32_t force_maximize;
 	pid_t pid;
 	uint32_t ipc_id; /* stable id exposed over the JSON IPC socket */
+	struct Cell *cell; /* command prompt, see cell/prompt.h */
 	Client *swallowing, *swallowedby;
 	bool is_clip_to_hide;
 	bool drag_to_tile;
@@ -988,6 +989,7 @@ static struct wlr_xwayland *xwayland;
 #include "layout/vertical.h"
 #include "layout/infinite.h"
 #include "ext-protocol/capture-shield.h"
+#include "cell/prompt.h"
 
 void client_change_mon(Client *c, Monitor *m) {
 	setmon(c, m, c->tags, true);
@@ -2042,6 +2044,8 @@ buttonpress(struct wl_listener *listener, void *data) {
 				return;
 			}
 		}
+		if (cell_button(event, surface))
+			return;
 		break;
 	case WL_POINTER_BUTTON_STATE_RELEASED:
 		if (!locked && cursor_mode == CurInfiniteMove) {
@@ -3501,6 +3505,12 @@ int32_t keyrepeat(void *data) {
 		group->key_repeat_source,
 		1000 / group->wlr_group->keyboard.repeat_info.rate);
 
+	if (cell_key_held(group->keycode)) {
+		cell_key_repeat(&group->wlr_group->keyboard, group->keycode,
+						group->mods);
+		return 0;
+	}
+
 	for (i = 0; i < group->nsyms; i++)
 		keybinding(WL_KEYBOARD_KEY_STATE_PRESSED, false, group->mods,
 				   group->keysyms[i], group->keycode);
@@ -3700,7 +3710,11 @@ void keypress(struct wl_listener *listener, void *data) {
 		tag_combo = false;
 	}
 
-	if (handled && group->wlr_group->keyboard.repeat_info.delay > 0) {
+	bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+	bool cell_used =
+		!handled && cell_key(&group->wlr_group->keyboard, keycode, mods, pressed);
+
+	if ((handled || (cell_used && pressed)) && group->wlr_group->keyboard.repeat_info.delay > 0) {
 		group->mods = mods;
 		group->keysyms = syms;
 		group->keycode = keycode;
@@ -3713,7 +3727,7 @@ void keypress(struct wl_listener *listener, void *data) {
 		wl_event_source_timer_update(group->key_repeat_source, 0);
 	}
 
-	if (handled)
+	if (handled || cell_used)
 		return;
 
 	/* don't pass when popup is focused
@@ -3881,6 +3895,8 @@ mapnotify(struct wl_listener *listener, void *data) {
 			? wlr_scene_xdg_surface_create(c->scene, c->surface.xdg)
 			: wlr_scene_subsurface_tree_create(c->scene, client_surface(c));
 	c->scene->node.data = c->scene_surface->node.data = c;
+	if (!c->ipc_id)
+		c->ipc_id = ++ipc_next_client_id;
 
 	client_get_geometry(c, &c->geom);
 
@@ -4422,6 +4438,7 @@ void rendermon(struct wl_listener *listener, void *data) {
 	// 绘制客户端
 	wl_list_for_each(c, &clients, link) {
 		need_more_frames = client_draw_frame(c) || need_more_frames;
+		cell_draw(c);
 		if (!animations && !(allow_tearing && frame_allow_tearing) &&
 			c->configure_serial && !c->isfloating &&
 			client_is_rendered_on_mon(c, m) && !client_is_stopped(c)) {
@@ -5632,6 +5649,7 @@ void unmapnotify(struct wl_listener *listener, void *data) {
 	Client *next_in_stack = c->next_in_stack;
 	Client *prev_in_stack = c->prev_in_stack;
 	c->iskilling = 1;
+	cell_destroy(c);
 
 	if (animations && !c->is_clip_to_hide && !c->isminimized &&
 		(!c->mon || VISIBLEON(c, c->mon)))

@@ -1,9 +1,11 @@
 {
   lib,
   libX11,
+  libdrm,
   libinput,
   libxcb,
   libxkbcommon,
+  pango,
   pcre2,
   pixman,
   pkg-config,
@@ -16,6 +18,7 @@
   meson,
   ninja,
   scenefx,
+  tesseract,
   wlroots_0_19,
   libGL,
   enableXWayland ? true,
@@ -33,6 +36,7 @@ stdenv.mkDerivation {
   mesonFlags = [
     (lib.mesonEnable "xwayland" enableXWayland)
     (lib.mesonBool "asan" debug)
+    (lib.mesonOption "tesseract" (lib.getExe (tesseract.override {enableLanguages = ["eng"];})))
   ];
 
   nativeBuildInputs = [
@@ -44,9 +48,11 @@ stdenv.mkDerivation {
 
   buildInputs =
     [
+      libdrm
       libinput
       libxcb
       libxkbcommon
+      pango
       pcre2
       pixman
       wayland

@@ -38,6 +38,8 @@ xkbcommon_dep = dependency('xkbcommon')
 libinput_dep = dependency('libinput',version: '>=1.27.1')
 libwayland_client_dep = dependency('wayland-client')
 pcre2_dep = dependency('libpcre2-8')
+pangocairo_dep = dependency('pangocairo')
+libdrm_dep = dependency('libdrm').partial_dependency(includes : true, compile_args : true)
 libscenefx_dep = dependency('scenefx-0.4',version: '>=0.4.1')
 
 
@@ -73,6 +75,7 @@ c_args = [
   '-D_POSIX_C_SOURCE=200809L',
   '-DVERSION="@0@"'.format(version_with_hash),
   '-DSYSCONFDIR="@0@"'.format('/etc'),
+  '-DTESSERACT="@0@"'.format(get_option('tesseract')),
 ]
 
 # 仅在 debug 选项启用时添加调试参数
@@ -110,11 +113,15 @@ executable('naitre',
     libinput_dep,
     libwayland_client_dep,
     pcre2_dep,
+    pangocairo_dep,
+    libdrm_dep,
   ],
   install : true,
   c_args : c_args,
   link_args : link_args,
 )
+
+test('cell-eval', executable('cell-eval-test', 'tests/cell-eval.c', dependencies : [libm]))
 
 # build mmsg (hud-msg)
 dwl_ipc_protocol = 'protocols/dwl-ipc-unstable-v2.xml'
