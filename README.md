@@ -54,9 +54,6 @@ wayland.windowManager.naitre = {
   modularize = {
     enable = true;
     additional = ''
-      #------------#
-      # Additional #
-      #------------#
       # Autostart
       exec-once=wl-paste --watch cliphist store
       exec-once=dex --autostart environment naitre
@@ -119,30 +116,35 @@ tagrule=id:3,layout_name:infinite
 
 And then configure the necessary keybinds:
 ```
-bind=Alt,Tab,infinite_move_start
-bindr=Alt,Tab,infinite_move_end
-bind=Alt+Shift,c,infinite_center
 axisbind=Alt,UP,infinite_pan
 axisbind=Alt,UP,infinite_zoom
+bind=Alt,c,infinite_center
+bind=Alt+Shift,c,infinite_call_window
+bind=Alt,m,infinimap
 ```
 
 The new keybind configuration option `bindr` can check for the release of a key, allowing you to, like in this example, **hold down** the `Alt+Tab` key combination to move the users view of the infinite desktop with their mouse, and stop moving on release of the keybind.
 
 ### Action Breakdown
-1. `infinite_move_start` - On key press, enter view movement mode.
-2. `infinite_move_end` - (When used with `bindr` ...) on key release, exit the view movement mode.
+1. `infinite_pan` - (via `axisbind`) modifier + two-finger touchpad scroll pans the canvas. The direction field is ignored.
+2. `infinite_zoom` - (via `axisbind`) modifier + two-finger pinch zooms the canvas (0.1x to 4x) around the cursor. The direction field is ignored.
 3. `infinite_center` - Move and center the users desktop view on the currently selected window.
-4. `infinite_pan` - (via `axisbind`) modifier + two-finger touchpad scroll pans the canvas. The direction field is ignored.
-5. `infinite_zoom` - (via `axisbind`) modifier + two-finger pinch zooms the canvas (0.1x to 4x) around the cursor. The direction field is ignored.
-6. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
-7. `infinite_call_window` - Move the focused window to the center of the current view. New windows on an infinite workspace also spawn at the view center.
+4. `infinite_call_window` - Move the focused window to the center of the current view. New windows on an infinite workspace also spawn at the view center.
+5. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
 
-## Hiding Windows From Screen Capture (`shield_when_capture`)
+## Hiding Windows From Screen Capture
 Modeled on Mango's feature of the same name. A window rule can cover a window with an opaque black rect whenever a capture client is active:
 ```
-windowrule=appid:org.kde.dolphin,shield_when_capture:1
+windowrule=appid:org.kde.dolphin,isprivate:1
+# or alternatively:
+# windowrule=appid:org.kde.dolphin,shield_when_capture:1
 ```
-`isprivate:1` is accepted as an alias. While a screenshot tool or screen share is running, matching windows are black, **on your screen too**, because the shield is part of the scene that gets captured. It is removed again when the capture ends. Active captures are detected by counting live `ext-image-copy-capture` sessions, `wlr-screencopy` frames and `wlr-export-dmabuf` frames. Not covered: popups of shielded windows, and layer-shell surfaces (no layerrule yet).
+
+### Screenshots
+Matching windows work and appear as expected on your screen, until a screenshot tool tries to capture them, or a screen capture of any sort is initiated/resolved, in which case the window(s) will appear entirely blacked out.
+
+### Screenshares
+While a screenshare is running, matching windows are black, **on your screen too**, because the shield is part of the scene that gets captured. It is removed again when the screenshare ends. Active captures are detected by counting live `ext-image-copy-capture` sessions, `wlr-screencopy` frames and `wlr-export-dmabuf` frames. Not covered: popups of shielded windows, and layer-shell surfaces (no layerrule yet).
 
 ## Stacker Looping
 In your `~/.config/naitre/config.conf`, there is now a new option called `stacker_loop` that can be set to either `1` (true/enable) or `0` (false/disable), which looks like this:
@@ -152,15 +154,3 @@ stacker_loop=1
 This option, when enabled, allows you to, when invoking either `scroller_stack_left` with no window left of the currently selected one or vice versa for `scroller_stack_right`, to loop around all windows to the other end and create a stack there.
 
 So invoking `scoller_stack_left` on the selected leftmost window on your desktop, while `stacker_loop=1` is in your config, will move the window all the way to the right of all present windows, and create a new stack with the last window present all the way to the right.
-
-# Demonstrations
-## Vertical Stacking
-[![Demo Video](https://raw.githubusercontent.com/silrypboltec/NaitreHUD/refs/heads/main/verticalStackingThumbnail.png)](https://github.com/silrypboltec/NaitreHUD/blob/main/verticalStackingDemo.mp4)
-**Click the Thumbnail to Download or View the Demo Video**
-
-## Infinite Layout
-[![Demo Video](https://raw.githubusercontent.com/silrypboltec/NaitreHUD/refs/heads/main/infiniteLayoutThumbnail.png)](https://github.com/silrypboltec/NaitreHUD/blob/main/infiniteLayoutDemo.mp4)
-**Click the Thumbnail to Download or View the Demo Video**
-
-# Information for Noctalia-Shell Users
-To properly use **noctalia-shell** with Naitre HUD you either have to set `env=XDG_CURRENT_DESKTOP,mango` and `env=WINDOW_MANAGER,mango` in your `config.conf`, or use [my custom fork](https://github.com/silrypboltec/noctalia-shell) of **noctalia-shell** that also works when those variables are set to the default: `naitre`. Do note that you also need to install the *regular* MangoWC Wayland Window Manager when **not** using my noctalia-shell fork, as Naitre HUD doesn't come with the `mmsg` binary, in Naitre HUD this binary is called `hud-msg`.
