@@ -391,7 +391,7 @@ struct Client {
 	int32_t force_maximize;
 	pid_t pid;
 	uint32_t ipc_id; /* stable id exposed over the JSON IPC socket */
-	struct Cell *cell; /* command prompt, see cell/prompt.h */
+	struct Cell *cell; /* command prompt, see cell/cell.h */
 	Client *swallowing, *swallowedby;
 	bool is_clip_to_hide;
 	bool drag_to_tile;
@@ -1709,6 +1709,11 @@ axisnotify(struct wl_listener *listener, void *data) {
 
 	mods = mods | hard_mods;
 
+	if (!(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO |
+				  WLR_MODIFIER_SHIFT)) &&
+		cell_scroll(event))
+		return;
+
 	/* infinite_pan: continuous two-finger scroll pans the canvas */
 	if (selmon && is_infinite_layout(selmon)) {
 		for (ji = 0; ji < config.axis_bindings_count; ji++) {
@@ -1990,6 +1995,9 @@ buttonpress(struct wl_listener *listener, void *data) {
 	if (check_trackpad_disabled(event->pointer)) {
 		return;
 	}
+
+	if (cell_grabbed_button(event))
+		return;
 
 	switch (event->state) {
 	case WL_POINTER_BUTTON_STATE_PRESSED:
@@ -3311,6 +3319,8 @@ void focusclient(Client *c, int32_t lift) {
 	if (c && c->nofocus)
 		return;
 
+	cell_block_focus = NULL;
+
 	/* Raise client in stacking order if requested */
 	if (c && lift)
 		wlr_scene_node_raise_to_top(&c->scene->node); // 将视图提升到顶层
@@ -4177,6 +4187,9 @@ void motionnotify(uint32_t time, struct wlr_input_device *device, double dx,
 	wlr_scene_node_set_position(&drag_icon->node, (int32_t)round(cursor->x),
 								(int32_t)round(cursor->y));
 
+	if (cell_motion())
+		return;
+
 	if (cursor_mode == CurInfiniteMove) {
 		if (is_keyboard_infinite_move_active) {
 			apply_infinite_translation(
@@ -4445,6 +4458,8 @@ void rendermon(struct wl_listener *listener, void *data) {
 			goto skip;
 		}
 	}
+
+	cell_draw_blocks();
 
 	// 只有在需要帧时才构建和提交状态
 	if (allow_tearing && frame_allow_tearing) {
@@ -5649,11 +5664,12 @@ void unmapnotify(struct wl_listener *listener, void *data) {
 	Client *next_in_stack = c->next_in_stack;
 	Client *prev_in_stack = c->prev_in_stack;
 	c->iskilling = 1;
-	cell_destroy(c);
+	cell_hide(c->cell);
 
 	if (animations && !c->is_clip_to_hide && !c->isminimized &&
 		(!c->mon || VISIBLEON(c, c->mon)))
 		init_fadeout_client(c);
+	cell_free(c->cell);
 
 	// If the client is in a stack, remove it from the stack
 	

@@ -13,6 +13,27 @@ static void bad(const char *s) {
 	assert(cell_eval(s, &v));
 }
 
+static CellPlan plan(const char *s) {
+	CellPlan p;
+	assert(!cell_parse_plan(s, &p));
+	return p;
+}
+
+static void bad_plan(const char *s) {
+	CellPlan p;
+	assert(cell_parse_plan(s, &p));
+}
+
+/* the word being completed at the end of in, and its first candidate */
+static bool completes(const char *in, const char *word, const char *first,
+					  bool want_programs) {
+	size_t start;
+	bool programs;
+	const CellHint *h = cell_complete(in, strlen(in), &start, &programs);
+	return !strcmp(in + start, word) && programs == want_programs &&
+		   (first ? h && !strcmp(h[0].text, first) : !h);
+}
+
 int main(void) {
 	char out[128];
 	long n;
@@ -47,5 +68,38 @@ int main(void) {
 	assert(cell_parse_type("x y", &n, out));
 	assert(cell_parse_type("2 \"open", &n, out));
 	assert(cell_parse_type("2 \"a\" b", &n, out));
+
+	assert(!cell_parse_launch("(\"firefox --private-window\")", out));
+	assert(!strcmp(out, "firefox --private-window"));
+	assert(cell_parse_launch(" brave", out));
+	assert(cell_parse_launch("(\"\")", out));
+	assert(cell_parse_launch("(\"a\"", out));
+
+	assert(plan("read").source == CELL_FROM_READ);
+	assert(plan("read(region)").source == CELL_FROM_REGION);
+	assert(plan("read( 3 )").cell == 3);
+	CellPlan p = plan("pipe(read(region), \"figlet\")");
+	assert(p.source == CELL_FROM_REGION && !p.target);
+	assert(!strcmp(p.shell, "{ figlet\n}"));
+	p = plan("pipe(pipe(4, \"sort\"), \"uniq -c\", 2)");
+	assert(p.source == CELL_FROM_CELL && p.cell == 4 && p.target == 2);
+	assert(!strcmp(p.shell, "{ sort\n} | { uniq -c\n}"));
+	assert(plan("pipe(\"ls\")").source == CELL_FROM_COMMAND);
+	bad_plan("pipe");
+	bad_plan("pipe(read, \"\")");
+	bad_plan("pipe(read, \"a\"");
+	bad_plan("pipe(read, 2, \"a\")");
+	bad_plan("pipe(foo, \"a\")");
+	bad_plan("read(0)");
+	bad_plan("read(region) x");
+	bad_plan("reader");
+
+	assert(completes("", "", "capture", false));
+	assert(completes("  re", "re", "capture", false));
+	assert(completes("filter in", "in", "monochrome", false));
+	assert(completes("pipe(re", "re", "read", false));
+	assert(completes("pipe(read, \"fig", "fig", NULL, true));
+	assert(completes("pipe(read, \"figlet -f", "figlet -f", NULL, false));
+	assert(completes("launch(\"bra", "bra", NULL, true));
 	return 0;
 }

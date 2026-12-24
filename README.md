@@ -179,7 +179,29 @@ While the prompts are visible, the keyboard goes to the prompt of the focused wi
 1. `exit` - Close the window.
 2. `12 + 13` - Calculate. Supports `+ - * / %`, decimals and parentheses, e.g. `(1*10)*(2.5*4)`.
 3. `read` - Extract the text visible in the window into a box next to the prompt, which can be dragged and dropped into any application that accepts text. Uses OCR, so it requires [tesseract](https://github.com/tesseract-ocr/tesseract) with English data (included in the Nix package).
-4. `type <cell> <text>` - Type text into another window, e.g. `type 2 "Hello World"`. Inside quotes, `\n` presses Return and `\t` presses Tab.
+4. `type <cell> <text>` - Type text into another window, e.g. `type 2 "Hello World"`. Inside quotes, `\n` presses Return and `\t` presses Tab. If the target is a block (see below), the text is appended to it.
+5. `read(region)` - Like `read`, but only for a rectangle you draw inside the window with the mouse. `Escape` cancels.
+6. `capture` - Save a screenshot of the window's contents to `$HOME` as `<application>-<date>-<random id>.png`. An active filter is included.
+7. `filter <name>` - Recolor the window: `monochrome`, `invert`, `red`, `green` or `blue`. Repeating the command restores the original colors.
+8. `launch("firefox --private-window")` - Start any program.
+9. `pipe(...)` - Send text through shell commands, and show the output in a box next to the prompt. Quoted arguments are always shell commands:
+```
+pipe(read(region), "figlet")      # text from the window into figlet
+pipe("ls ~", "sort -r", "head")   # any number of commands
+pipe(3, "wc -l")                  # the text of cell 3 as the input
+pipe(read, "tr a-z A-Z", 2)       # type the output into window 2, or replace the text of block 2
+```
+A running command is stopped with `Escape`. Output is limited to 1 MiB.
+
+### Completion
+Matching commands, filters and programs are listed while typing. `Tab` accepts the highlighted one, `Up`/`Down` change the highlight, and `Tab` in an empty prompt lists all commands.
+
+### Blocks
+Right-click an output box to turn it into a block: a small window of its own, with a number and a prompt that takes the same commands as any other window.
+- It starts attached to the bottom of the window it came from. Drag its title to move it anywhere.
+- `[-]` / `[+]` in the title collapses and expands it, and the mouse wheel scrolls long text.
+- Drag its text into applications as often as you like, or use its number in `type` and `pipe`.
+- It stays visible when the prompts are toggled off. `exit` in its prompt closes it.
 
 ## Hiding Windows From Screen Capture
 

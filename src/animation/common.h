@@ -189,7 +189,11 @@ static bool scene_node_snapshot(struct wlr_scene_node *node, int32_t lx,
 
 		struct wlr_scene_surface *scene_surface =
 			wlr_scene_surface_try_from_buffer(scene_buffer);
-		if (scene_surface != NULL && scene_surface->surface->buffer != NULL) {
+		/* a buffer not from the client is its filtered copy (cell/filter.h) */
+		bool filtered = scene_buffer->buffer != NULL &&
+						wlr_client_buffer_get(scene_buffer->buffer) == NULL;
+		if (scene_surface != NULL && scene_surface->surface->buffer != NULL &&
+			!filtered) {
 			wlr_scene_buffer_set_buffer(snapshot_buffer,
 										&scene_surface->surface->buffer->base);
 		} else {

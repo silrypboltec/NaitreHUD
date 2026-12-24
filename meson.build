@@ -38,6 +38,7 @@ xkbcommon_dep = dependency('xkbcommon')
 libinput_dep = dependency('libinput',version: '>=1.27.1')
 libwayland_client_dep = dependency('wayland-client')
 pcre2_dep = dependency('libpcre2-8')
+glesv2_dep = dependency('glesv2')
 pangocairo_dep = dependency('pangocairo')
 libdrm_dep = dependency('libdrm').partial_dependency(includes : true, compile_args : true)
 libscenefx_dep = dependency('scenefx-0.4',version: '>=0.4.1')
@@ -113,6 +114,7 @@ executable('naitre',
     libinput_dep,
     libwayland_client_dep,
     pcre2_dep,
+    glesv2_dep,
     pangocairo_dep,
     libdrm_dep,
   ],

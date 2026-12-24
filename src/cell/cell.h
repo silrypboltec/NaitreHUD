@@ -1,0 +1,289 @@
+/* Cell state. A cell is a window or a text block standing on its own; both
+ * have a number and a command prompt, styled after Arcan's Pipeworld. */
+#include "eval.h"
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
+#include <drm_fourcc.h>
+#include <fcntl.h>
+#include <pango/pangocairo.h>
+#include <sys/mman.h>
+#include <sys/random.h>
+#include <wlr/interfaces/wlr_buffer.h>
+#include <wlr/render/drm_format_set.h>
+#include <wlr/render/drm_syncobj.h>
+#include <wlr/render/interface.h>
+#include <wlr/render/pass.h>
+#include <wlr/render/swapchain.h>
+#include <wlr/render/wlr_texture.h>
+
+#define CELL_INPUT_MAX 1024
+#define CELL_HINTS 8
+
+enum CellFilter {
+	CELL_FILTER_NONE,
+	CELL_FILTER_MONOCHROME, /* same order as cell_filters */
+	CELL_FILTER_INVERT,
+	CELL_FILTER_RED,
+	CELL_FILTER_GREEN,
+	CELL_FILTER_BLUE,
+};
+
+typedef struct {
+	char *text;
+	double scroll; /* first visible line */
+} CellText;
+
+/* Everything a cell's picture depends on besides its text. */
+typedef struct {
+	int32_t number, maxw, radius;
+	bool active, selected, prompt;
+	double zoom, scale;
+	float color[4];
+} CellView;
+
+/* Unscaled sizes of a painted cell. */
+typedef struct {
+	int32_t w, h;
+	int32_t bar;  /* bottom of the title row */
+	int32_t body; /* top of the text */
+} CellSize;
+
+typedef struct {
+	int32_t count;
+	size_t start; /* of the word in the input they replace */
+	char text[CELL_HINTS][64];
+	const char *help[CELL_HINTS];
+} CellHints;
+
+typedef struct Cell Cell;
+typedef struct CellJob CellJob;
+
+struct Cell {
+	struct wl_list link; /* cells */
+	uint32_t id;		 /* opening order */
+	Client *client;		 /* NULL for a block */
+	char name[64];
+
+	struct wlr_scene_tree *tree;
+	struct wlr_scene_shadow *shadow;
+	struct wlr_scene_buffer *prompt; /* a block's prompt includes its text */
+	struct wlr_scene_buffer *box;	 /* output, not yet a block */
+	struct wlr_scene_buffer *hints;
+	CellView view;
+	CellSize size;
+	bool dirty;
+
+	char input[CELL_INPUT_MAX];
+	size_t caret;
+	char result[256]; /* shown in place of the input when set */
+	bool failed;	  /* result is an error message */
+	bool list_all;	  /* Tab was pressed in an empty prompt */
+	int32_t hint;	  /* highlighted suggestion */
+	CellText out;	  /* text of the box */
+	CellJob *job;
+	enum CellFilter filter;
+	struct wl_list filtered; /* CellFiltered */
+
+	/* blocks only */
+	CellText content;
+	bool collapsed;
+	uint32_t parent; /* cell it is attached below, 0 once moved */
+	Monitor *mon;
+	uint32_t tags;
+	double x, y; /* canvas position */
+	cairo_surface_t *image;
+};
+
+static struct wl_list cells = {.prev = &cells, .next = &cells};
+static bool cell_prompt_on = false;
+static bool cell_active = false;	 /* the focused cell's prompt has the keys */
+static Cell *cell_block_focus = NULL; /* else the focused window is meant */
+
+static void cell_job_cancel(Cell *cell);
+static bool cell_is_selecting(Cell *cell);
+static void cell_pointer_forget(Cell *cell);
+static void cell_filter_clear(Cell *cell);
+
+static bool cell_has_number(Client *c) {
+	return c->mon && !c->iskilling && !c->swallowedby &&
+		   !client_is_unmanaged(c) && client_surface(c)->mapped;
+}
+
+/* Program name ("brave", "gnome-text-editor"), or the app id when the program
+ * is an interpreter or unreadable. */
+static void cell_read_name(Client *c, char *out, size_t size) {
+	static const char *const generic[] = {"python", "electron", "java", "gjs",
+										  "node",	"perl",		"wine", "bwrap"};
+	char path[64], exe[PATH_MAX];
+	const char *name = "";
+	ssize_t len;
+
+	snprintf(path, sizeof(path), "/proc/%d/exe", (int32_t)c->pid);
+	if (c->pid > 0 && (len = readlink(path, exe, sizeof(exe) - 1)) > 0) {
+		exe[len] = '\0';
+		name = strrchr(exe, '/') ? strrchr(exe, '/') + 1 : exe;
+		/* Nix wrappers: .kitty-wrapped */
+		if (*name == '.')
+			name++;
+		char *suffix = strstr(name, "-wrapped");
+		if (suffix)
+			*suffix = '\0';
+		for (size_t i = 0; i < LENGTH(generic); i++) {
+			if (!strncmp(name, generic[i], strlen(generic[i])))
+				name = "";
+		}
+	}
+	if (!*name) {
+		name = client_get_appid(c);
+		if (strrchr(name, '.') && strrchr(name, '.')[1])
+			name = strrchr(name, '.') + 1;
+	}
+	char *valid = g_utf8_make_valid(name, -1);
+	g_utf8_strncpy(out, valid, (size - 1) / 4);
+	g_free(valid);
+}
+
+static Cell *cell_create(struct wlr_scene_tree *parent, uint32_t id) {
+	Cell *cell = ecalloc(1, sizeof(*cell));
+	cell->id = id;
+	cell->tree = wlr_scene_tree_create(parent);
+	cell->shadow = wlr_scene_shadow_create(cell->tree, 0, 0, 0, 8,
+										   (float[4]){0, 0, 0, 0.6f});
+	cell->prompt = wlr_scene_buffer_create(cell->tree, NULL);
+	cell->dirty = true;
+	wl_list_init(&cell->filtered);
+	wl_list_insert(cells.prev, &cell->link);
+	return cell;
+}
+
+static Cell *cell_get(Client *c) {
+	if (!c->cell) {
+		c->cell = cell_create(c->scene, c->ipc_id);
+		c->cell->client = c;
+		cell_read_name(c, c->cell->name, sizeof(c->cell->name));
+	}
+	return c->cell;
+}
+
+static void cell_drop_box(Cell *cell) {
+	if (cell->box)
+		wlr_scene_node_destroy(&cell->box->node);
+	cell->box = NULL;
+	free(cell->out.text);
+	cell->out = (CellText){0};
+}
+
+/* Takes the prompt out of the scene, before the window is snapshotted. */
+static void cell_hide(Cell *cell) {
+	if (!cell)
+		return;
+	cell_drop_box(cell);
+	wlr_scene_node_destroy(&cell->tree->node);
+	cell->tree = NULL;
+	cell->hints = NULL;
+}
+
+static void cell_free(Cell *cell) {
+	if (!cell)
+		return;
+	cell_job_cancel(cell);
+	cell_pointer_forget(cell);
+	cell_filter_clear(cell);
+	cell_drop_box(cell);
+	if (cell_block_focus == cell)
+		cell_block_focus = NULL;
+	if (cell->client)
+		cell->client->cell = NULL;
+	if (cell->tree)
+		wlr_scene_node_destroy(&cell->tree->node);
+	if (cell->image)
+		cairo_surface_destroy(cell->image);
+	wl_list_remove(&cell->link);
+	free(cell->content.text);
+	free(cell);
+}
+
+static void cell_changed(Cell *cell) {
+	cell->dirty = true;
+	request_fresh_all_monitors();
+}
+
+static void cell_say(Cell *cell, bool failed, const char *msg) {
+	snprintf(cell->result, sizeof(cell->result), "%s", msg);
+	cell->failed = failed;
+	cell_changed(cell);
+}
+
+/* The cell that is selected, whether or not its prompt has the keys. */
+static bool cell_selected(Cell *cell) {
+	return cell_block_focus ? cell_block_focus == cell
+							: cell->client && selmon &&
+								  selmon->sel == cell->client;
+}
+
+/* Numbers are derived from the opening order, so closing a cell never leaves
+ * a gap and rearranging windows does not renumber them. */
+static int32_t cell_number(uint32_t id) {
+	Client *c;
+	Cell *b;
+	int32_t n = 1;
+	wl_list_for_each(c, &clients, link) {
+		if (cell_has_number(c) && c->ipc_id < id)
+			n++;
+	}
+	wl_list_for_each(b, &cells, link) {
+		if (!b->client && b->id < id)
+			n++;
+	}
+	return n;
+}
+
+static Cell *cell_by_number(long number) {
+	Client *c;
+	Cell *b;
+	wl_list_for_each(c, &clients, link) {
+		if (cell_has_number(c) && cell_number(c->ipc_id) == number)
+			return cell_get(c);
+	}
+	wl_list_for_each(b, &cells, link) {
+		if (!b->client && cell_number(b->id) == number)
+			return b;
+	}
+	return NULL;
+}
+
+static Cell *cell_by_id(uint32_t id) {
+	Cell *cell;
+	wl_list_for_each(cell, &cells, link) {
+		if (cell->id == id && (!cell->client || cell_has_number(cell->client)))
+			return cell;
+	}
+	return NULL;
+}
+
+static bool cell_infinite(Cell *cell) {
+	Client *c = cell->client;
+	return is_infinite_layout(c ? c->mon : cell->mon) &&
+		   !(c && (c->isfullscreen || c->ismaximizescreen));
+}
+
+static double cell_zoom(Cell *cell) {
+	return cell_infinite(cell)
+			   ? infinite_zoom_of(cell->client ? cell->client->mon : cell->mon)
+			   : 1.0;
+}
+
+/* Where the contents of a cell are on the screen, without window borders. */
+static struct wlr_box cell_screen_box(Cell *cell) {
+	double z = cell_zoom(cell);
+	Client *c = cell->client;
+	if (!c)
+		return (struct wlr_box){cell->tree->node.x, cell->tree->node.y,
+								(int32_t)round(cell->size.w * z),
+								(int32_t)round(cell->size.h * z)};
+	int32_t bw = (int32_t)round(c->bw * z);
+	return (struct wlr_box){
+		c->scene->node.x + bw, c->scene->node.y + bw,
+		(int32_t)round(c->animation.current.width * z) - 2 * bw,
+		(int32_t)round(c->animation.current.height * z) - 2 * bw};
+}

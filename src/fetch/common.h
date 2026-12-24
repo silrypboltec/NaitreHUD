@@ -100,7 +100,8 @@ void xytonode(double x, double y, struct wlr_surface **psurface, Client **pc,
 			struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(
 				wlr_scene_buffer_from_node(node));
 			if (!ss) { /* a cell prompt: part of the client, but no surface */
-				for (pnode = node; pnode && !c; pnode = &pnode->parent->node)
+				for (pnode = node; pnode && !c;
+					 pnode = pnode->parent ? &pnode->parent->node : NULL)
 					c = pnode->data;
 				break;
 			}
