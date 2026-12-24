@@ -3,6 +3,8 @@
   <sub>A Wayland Compositor, Window Manager, and Advanced Desktop HUD</sub>
 </h1>
 
+Please note that this, the default branch, is the dev branch where the latest updates are pushed to (after testing of course).
+
 # Installation
 ## NixOS
 
