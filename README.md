@@ -95,6 +95,9 @@ If you've installed all the necessary dependencies (See Nix Files for Dependency
 
 # New Features
 ## Vertical Stacking
+
+https://github.com/user-attachments/assets/bdb1e069-e455-42b9-9dd2-b38dd7a55905
+
 This build of MangoWC supports *vertical stacking* within the *scroller* layout, similar to how the Niri Wayland Compositor and Window Manager works. This means by binding the following actions in your `~/.config/naitre/config.conf`:
 ```
 bind=Alt,comma,scroller_stack_left
@@ -107,6 +110,9 @@ You can automatically split/resize the window to the left (or right) of the curr
 2. `scroller_stack_right` - Enter new stack (or exit existing stack) with existing window to the right.
 
 ## Infinite Layout
+
+https://github.com/user-attachments/assets/1ed377ed-ae20-4f88-ab3d-c16b1a2393e1
+
 Similar to what the [hevel](https://git.sr.ht/~dlm/hevel/) Wayland Window Manager does, the Naitre HUD includes a layout called *"infinite"*, which allows the user to place windows anywhere on a virtually infinite desktop, and navigate the layout/move the view easily via keybinds.
 
 To use the layout simple choose a workspace to turn into an *"infinite"* workspace, like so:
