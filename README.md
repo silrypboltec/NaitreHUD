@@ -1,12 +1,14 @@
-# Naitre HUD
-## Wayland Compositor and Window Manager
-![Nai3/Naitre HUD Logo/Text](https://raw.githubusercontent.com/silrypboltec/NaitreHUD/refs/heads/main/naitre_logo.png)
-
-# Preface
-This is a fork of the [MangoWC](https://github.com/DreamMaoMao/mangowc) Wayland Compositor and Window Manager with a few added features and changes made that I found to be useful or necessary. All credit goes to the creator of [MangoWC](https://github.com/DreamMaoMao/mangowc) [DreamMaoMao](https://github.com/DreamMaoMao).
+<h1>
+  NaitreHUD <img src="naitre_logo.png" alt="Logo" width="96" align="absmiddle" /><br>
+  <sub>A Wayland Compositor, Window Manager, and Advanced Desktop HUD</sub>
+</h1>
 
 # Installation
 ## NixOS
+
+<details>
+<summary>Flake</summary>
+
 Add the following to your `flake.nix`:
 ```nix
 {
@@ -45,53 +47,77 @@ Add the following to your `flake.nix`:
     };
 }
 ```
+</details>
 
-And then configure Naitre HUD in your home-managers `home.nix` file:
+<details>
+<summary>Home-Manager</summary>
+
+Configure NaitreHUD in your home-managers `home.nix` file (or wherever else you configure home-manager modules, options, and desktops):
 ```nix
-{ config, pkgs, lib, inputs, ... }:
-wayland.windowManager.naitre = {
-  enable = true;
-  modularize = {
+{ inputs, pkgs, ... }:
+let
+  sessionVars = builtins.concatStringsSep " " [
+    "PATH" "WAYLAND_DISPLAY" "DISPLAY" "XDG_CURRENT_DESKTOP" "XDG_SESSION_TYPE" "XDG_SESSION_DESKTOP"
+    "MANGO_INSTANCE_SIGNATURE" "NAITRE_INSTANCE_SIGNATURE"
+    "QT_QPA_PLATFORM" "QT_QPA_PLATFORMTHEME" "QT_WAYLAND_DISABLE_WINDOWDECORATION" "GDK_BACKEND"
+    "MOZ_ENABLE_WAYLAND" "NIXOS_OZONE_WL" "ELECTRON_OZONE_PLATFORM_HINT" "OZONE_PLATFORM"
+    "SDL_VIDEODRIVER" "_JAVA_AWT_WM_NONREPARENTING" "WINDOW_MANAGER"
+  ];
+  sessionBootstrap = pkgs.writeShellScript "naitre-session-bootstrap" ''
+    exec > >(${pkgs.systemd}/bin/systemd-cat -t naitre-session) 2>&1
+    set -x
+    ${pkgs.dbus}/bin/dbus-update-activation-environment --systemd ${sessionVars}
+    ${pkgs.systemd}/bin/systemctl --user import-environment ${sessionVars}
+    ${pkgs.systemd}/bin/systemctl --user start naitre-session.target
+  '';
+in
+{
+  wayland.windowManager.naitre = {
     enable = true;
-    additional = ''
-      # Autostart
-      exec-once=wl-paste --watch cliphist store
-      exec-once=dex --autostart environment naitre
-      exec-once=swaybg -i /home/puppy/Pictures/Wallpapers/fuwamoco.jpg -m fill
-      exec-once=gammastep -l 52.520008:13.404954 -t 4000:4000
-      exec-once=dunst
-      exec-once=dms run
-      exec-once=vicinae server
-      exec-once=dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=wlroots
-      exec-once=sway-audio-idle-inhibit
-      exec=xwayland-satellite :0
-    '';
+    modularize = {
+      enable = true;
+      additional = ''
+        exec-once=${sessionBootstrap}
+        exec-once=nixmacs-wayland --fg-daemon
+        exec-once=island toggle
+        exec-once=wlr-randr --output eDP-1 --scale 1.15 --mode 1920x1080
+        exec-once=wl-paste --watch cliphist store
+        exec-once=dex --autostart environment naitre
+        exec-once=gammastep -l 52.520008:13.404954 -t 4000:4000
+        exec-once=sway-audio-idle-inhibit
+        exec=xwayland-satellite :0
+      '';
+    };
+    scripts = {
+      exit = {
+        enable = true;
+        launcher = "vicinae";
+        keybind = "Alt+Shift,x";
+      };
+      pavucontrol = {
+        enable = true;
+        keybind = "SUPER,a";
+      };
+      vicinaeDmenuRun = {
+        enable = true;
+        keybind = "SUPER,f";
+      };
+    };
   };
-  scripts = {
-    exit = {
-      enable = true;
-      launcher = "vicinae";
-      keybind = "Alt+Shift,x";
-    };
-    pavucontrol = {
-      enable = true;
-      keybind = "SUPER,a";
-    };
-    vicinaeDmenuRun = {
-      enable = true;
-      keybind = "SUPER,f";
-    };
-  };
-};
+}
 ```
+</details>
 
-## Other Linux Distributions
-To set up the build process and build the Naitre HUD, run the following commands from inside the NaitreHUD Directory:
+<details>
+<summary>Other Distributions</summary>
+
+To set up the build process and build the NaitreHUD, run the following commands from inside the NaitreHUD Directory:
 ```sh
 meson setup build
 ninja -C build
 ```
 If you've installed all the necessary dependencies (See Nix Files for Dependency List), this should build you the `./naitre` binary inside the `./build/` directory (`./build/naitre`). For Display Manager configuration please see the Nix Files and the included `naitre.desktop` File.
+</details>
 
 # New Features
 ## Vertical Stacking
@@ -113,7 +139,7 @@ You can automatically split/resize the window to the left (or right) of the curr
 
 https://github.com/user-attachments/assets/1ed377ed-ae20-4f88-ab3d-c16b1a2393e1
 
-Similar to what the [hevel](https://git.sr.ht/~dlm/hevel/) Wayland Window Manager does, the Naitre HUD includes a layout called *"infinite"*, which allows the user to place windows anywhere on a virtually infinite desktop, and navigate the layout/move the view easily via keybinds.
+Similar to what the [hevel](https://git.sr.ht/~dlm/hevel/) Wayland Window Manager does, the NaitreHUD includes a layout called *"infinite"*, which allows the user to place windows anywhere on a virtually infinite desktop, and navigate the layout/move the view easily via keybinds.
 
 To use the layout simple choose a workspace to turn into an *"infinite"* workspace, like so:
 ```
@@ -139,10 +165,13 @@ The new keybind configuration option `bindr` can check for the release of a key,
 5. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
 
 ## Hiding Windows From Screen Capture
-Modeled on Mango's feature of the same name. A window rule can cover a window with an opaque black rect whenever a capture client is active:
+
+https://github.com/user-attachments/assets/9f73f566-383e-4abf-b47f-82aa09d031f9
+
+Modeled on Mango's feature of the name **Shield** (`shield_when_capture`), also available as a config alias, all though `isprivate` is the preferred/intended option. A window rule can cover a window with an opaque black rect whenever a capture client is active:
 ```
 windowrule=appid:org.kde.dolphin,isprivate:1
-# or alternatively:
+# or alternatively using 'shield_when_capture':
 # windowrule=appid:org.kde.dolphin,shield_when_capture:1
 ```
 
@@ -160,3 +189,12 @@ stacker_loop=1
 This option, when enabled, allows you to, when invoking either `scroller_stack_left` with no window left of the currently selected one or vice versa for `scroller_stack_right`, to loop around all windows to the other end and create a stack there.
 
 So invoking `scoller_stack_left` on the selected leftmost window on your desktop, while `stacker_loop=1` is in your config, will move the window all the way to the right of all present windows, and create a new stack with the last window present all the way to the right.
+
+# Credits
+Originally, this was a fork of the [MangoWC](https://github.com/mangowm/mango) Wayland Compositor and Window Manager, with a few added features and changes made to it, that I found to be useful, necessary, or wanted but were missing at the time. All credit to the base code that was used first, and any other re-used or re-purposed code goes to the creator of [MangoWC](https://github.com/mangowm/mango) [DreamMaoMao](https://github.com/DreamMaoMao).
+
+Most of this projects development these days (24th December, 2026), and most development henceforth is done by/in cooperation with [Claude](https://claude.com/product/overview) and possibly other AI Agents and Tools. Most notable other AI's (outside of **Claude**), that have been used for NaitreHUD before were: [Grok](https://grok.com/product/grok), and [Nemotron 3 Ultra 550b-a55b Free](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free).
+
+Additionally, a few ideas were sourced from, or in the broadest sense, inspired by:
+- Infinite Layout: [hevel](https://sr.ht/~dlm/hevel/) at [derive](https://ports.derivelinux.org/ports/wl/hevel/)
+- Cell/Frame Manipulation (TBA): [PipeWorld](https://github.com/letoram/pipeworld) for [Arcan](https://arcan-fe.com/)
