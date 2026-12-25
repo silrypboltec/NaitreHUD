@@ -1,5 +1,5 @@
-/* Work done by other programs: text recognition, shell pipelines and saving
- * screenshots. Each runs in a child process whose output is collected without
+/* Work done by other programs: text recognition, shell pipelines, saving
+ * screenshots and handing over their selection. The output is collected without
  * blocking the compositor. A cell has at most one job. */
 
 #ifndef TESSERACT
@@ -9,21 +9,23 @@
 #define CELL_OCR_MAX_PIXELS 9000000.0
 #define CELL_OUTPUT_MAX (1024 * 1024)
 
-enum CellStage { CELL_STAGE_OCR, CELL_STAGE_SHELL, CELL_STAGE_SAVE };
+enum CellStage {
+	CELL_STAGE_OCR,
+	CELL_STAGE_SHELL,
+	CELL_STAGE_SAVE,
+	CELL_STAGE_SELECTION,
+};
 
 struct CellJob {
 	Cell *cell; /* cancelled together with it */
 	enum CellStage stage;
-	CellPlan plan;
-	pid_t pid;
+	pid_t pid; /* 0 when a client writes the output */
 	int32_t fd, err; /* output pipe, file collecting error messages */
 	struct wl_event_source *source;
 	GString *out;
 };
 
-static void cell_plan_input(Cell *cell, const CellPlan *plan,
-							const char *text);
-static void cell_plan_done(Cell *cell, const CellPlan *plan, const char *text);
+static void cell_resume(Cell *cell, const char *text);
 
 /* Anonymous file in memory, or -1. */
 static int32_t cell_memory_file(void) {
@@ -210,7 +212,8 @@ static void cell_job_free(CellJob *job) {
 static void cell_job_cancel(Cell *cell) {
 	if (!cell->job)
 		return;
-	kill(-cell->job->pid, SIGTERM); /* it leads its own process group */
+	if (cell->job->pid)
+		kill(-cell->job->pid, SIGTERM); /* it leads its own group */
 	cell_job_free(cell->job);
 }
 
@@ -234,27 +237,32 @@ static char *cell_job_error(CellJob *job) {
 static void cell_job_finish(CellJob *job) {
 	Cell *cell = job->cell;
 	enum CellStage stage = job->stage;
-	CellPlan plan = job->plan;
 	char *err = cell_job_error(job);
 	char *text = g_utf8_make_valid(job->out->str, -1);
 	cell_job_free(job);
 
 	if (stage == CELL_STAGE_OCR) {
 		if (text[0] == '\x01') /* see cell_ocr() */
-			cell_say(cell, true, "tesseract is not installed");
+			cell_fail(cell, "tesseract is not installed");
 		else if (!*g_strstrip(text))
-			cell_say(cell, true, "no text found");
+			cell_fail(cell, "no text found");
 		else
-			cell_plan_input(cell, &plan, text);
+			cell_resume(cell, text);
+	} else if (stage == CELL_STAGE_SELECTION) {
+		if (*text)
+			cell_resume(cell, text);
+		else
+			cell_fail(cell, "nothing is selected");
 	} else if (stage == CELL_STAGE_SHELL) {
 		/* only trailing newlines: indentation may matter */
 		for (size_t n = strlen(text); n && text[n - 1] == '\n'; n--)
 			text[n - 1] = '\0';
 		if (*text)
-			cell_plan_done(cell, &plan, text);
+			cell_resume(cell, text);
 		else
-			cell_say(cell, err != NULL, err ? err : "no output");
+			cell_fail(cell, err ? err : "no output");
 	} else {
+		cell_stop(cell);
 		cell_say(cell, strncmp(text, "saved", 5) != 0,
 				 *text ? text : "could not save the screenshot");
 	}
@@ -273,16 +281,32 @@ static int32_t cell_job_output(int32_t fd, uint32_t mask, void *data) {
 		g_string_append_len(job->out, buf, n);
 		if (job->out->len < CELL_OUTPUT_MAX)
 			return 0;
-		kill(-job->pid, SIGTERM); /* endless output: keep what is there */
+		if (job->pid)
+			kill(-job->pid, SIGTERM); /* endless: keep what is there */
 	}
 	cell_job_finish(job);
 	return 0;
 }
 
+/* Collects what is written to fd as the output of the cell's new job. */
+static void cell_job_watch(Cell *cell, enum CellStage stage, pid_t pid,
+						   int32_t fd, int32_t err) {
+	CellJob *job = ecalloc(1, sizeof(*job));
+	job->cell = cell;
+	job->stage = stage;
+	job->pid = pid;
+	job->fd = fd;
+	job->err = err;
+	job->out = g_string_new(NULL);
+	job->source = wl_event_loop_add_fd(event_loop, fd, WL_EVENT_READABLE,
+									   cell_job_output, job);
+	cell->job = job;
+	cell_say(cell, false, "working... (Escape cancels)");
+}
+
 /* Forks. Returns 0 in the child, with input and output connected, and 1 in the
  * parent or -1 after an error, which is shown in the cell. Closes in. */
-static int32_t cell_job_fork(Cell *cell, const CellPlan *plan,
-							 enum CellStage stage, int32_t in) {
+static int32_t cell_job_fork(Cell *cell, enum CellStage stage, int32_t in) {
 	int32_t out[2], err = cell_memory_file();
 	pid_t pid = -1;
 
@@ -310,39 +334,26 @@ static int32_t cell_job_fork(Cell *cell, const CellPlan *plan,
 	if (in >= 0)
 		close(in);
 	if (pid < 0) {
-		cell_say(cell, true, strerror(errno));
+		cell_fail(cell, strerror(errno));
 		if (err >= 0)
 			close(err);
 		return -1;
 	}
 	close(out[1]);
 
-	CellJob *job = ecalloc(1, sizeof(*job));
-	job->cell = cell;
-	job->stage = stage;
-	if (plan)
-		job->plan = *plan;
-	job->pid = pid;
-	job->fd = out[0];
-	job->err = err;
-	job->out = g_string_new(NULL);
-	job->source = wl_event_loop_add_fd(event_loop, out[0], WL_EVENT_READABLE,
-									   cell_job_output, job);
-	cell->job = job;
-	cell_say(cell, false, "working... (Escape cancels)");
+	cell_job_watch(cell, stage, pid, out[0], err);
 	return 1;
 }
 
-/* Recognizes the text of source for a plan started from cell. */
-static void cell_ocr(Cell *cell, const CellPlan *plan, Cell *source,
-					 const struct wlr_box *region) {
+/* Recognizes the text of source for a command run in cell. */
+static void cell_ocr(Cell *cell, Cell *source, const struct wlr_box *region) {
 	int32_t img = cell_grab_text(source, region);
 	if (img < 0) {
-		cell_say(cell, true, "could not capture this window");
+		cell_fail(cell, "could not capture this window");
 		return;
 	}
 	lseek(img, 0, SEEK_SET);
-	if (cell_job_fork(cell, plan, CELL_STAGE_OCR, img) != 0)
+	if (cell_job_fork(cell, CELL_STAGE_OCR, img) != 0)
 		return;
 	/* shortcut: English model only, add an option when needed */
 	execlp(TESSERACT, "tesseract", "stdin", "stdout", "-l", "eng", "-c",
@@ -351,7 +362,8 @@ static void cell_ocr(Cell *cell, const CellPlan *plan, Cell *source,
 	_exit(write(STDOUT_FILENO, "\x01", 1) == 1 ? 127 : 126);
 }
 
-static void cell_shell(Cell *cell, const CellPlan *plan, const char *text) {
+/* Runs command with text as its input. */
+static void cell_shell(Cell *cell, const char *command, const char *text) {
 	int32_t in = cell_memory_file();
 	size_t left = strlen(text);
 	while (in >= 0 && left) {
@@ -365,14 +377,48 @@ static void cell_shell(Cell *cell, const CellPlan *plan, const char *text) {
 		}
 	}
 	if (in < 0) {
-		cell_say(cell, true, "out of memory");
+		cell_fail(cell, "out of memory");
 		return;
 	}
 	lseek(in, 0, SEEK_SET);
-	if (cell_job_fork(cell, plan, CELL_STAGE_SHELL, in) != 0)
+	if (cell_job_fork(cell, CELL_STAGE_SHELL, in) != 0)
 		return;
-	execlp("sh", "sh", "-c", plan->shell, (char *)NULL);
+	execlp("sh", "sh", "-c", command, (char *)NULL);
 	_exit(127);
+}
+
+/* Asks the application for the text selected in the window. */
+static void cell_read_selection(Cell *cell, Cell *source) {
+	static const char *const wanted[] = {"text/plain;charset=utf-8",
+										 "UTF8_STRING", "text/plain", "STRING"};
+	struct wlr_primary_selection_source *sel = seat->primary_selection_source;
+	const char *mime = NULL;
+	int32_t fds[2];
+	char **offer;
+
+	if (!source->client) {
+		cell_fail(cell, "only windows have a selection");
+		return;
+	}
+	for (size_t i = 0; sel && !mime && i < LENGTH(wanted); i++) {
+		wl_array_for_each(offer, &sel->mime_types) {
+			if (!strcmp(*offer, wanted[i]))
+				mime = wanted[i];
+		}
+	}
+	if (!mime || source->id != cell_selection_owner) {
+		cell_fail(cell, "nothing is selected in this window");
+		return;
+	}
+	if (pipe(fds) != 0) {
+		cell_fail(cell, strerror(errno));
+		return;
+	}
+	fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+	fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+	fcntl(fds[0], F_SETFL, O_NONBLOCK);
+	cell_job_watch(cell, CELL_STAGE_SELECTION, 0, fds[0], -1);
+	wlr_primary_selection_source_send(sel, mime, fds[1]); /* closes it */
 }
 
 /* ~/<application>-<date>-<32 random symbols>.png */
@@ -386,12 +432,12 @@ static void cell_capture(Cell *cell) {
 	double scale;
 
 	if (!home || getrandom(rnd, sizeof(rnd), 0) != sizeof(rnd)) {
-		cell_say(cell, true, "$HOME is not set");
+		cell_fail(cell, "$HOME is not set");
 		return;
 	}
 	cairo_surface_t *img = cell_image(cell, &scale);
 	if (!img) {
-		cell_say(cell, true, "could not capture this window");
+		cell_fail(cell, "could not capture this window");
 		return;
 	}
 	if (cell->client) /* a block's picture is filtered already */
@@ -404,7 +450,7 @@ static void cell_capture(Cell *cell) {
 	g_strdelimit(app, "/ ", '_');
 	snprintf(path, sizeof(path), "%s/%s-%s-%s.png", home, app, date, id);
 
-	if (cell_job_fork(cell, NULL, CELL_STAGE_SAVE, -1) == 0) {
+	if (cell_job_fork(cell, CELL_STAGE_SAVE, -1) == 0) {
 		cairo_status_t status = cairo_surface_write_to_png(img, path);
 		if (status == CAIRO_STATUS_SUCCESS)
 			dprintf(STDOUT_FILENO, "saved ~/%s", strrchr(path, '/') + 1);
@@ -413,79 +459,4 @@ static void cell_capture(Cell *cell) {
 		_exit(0);
 	}
 	cairo_surface_destroy(img);
-}
-
-/* ---- read and pipe ---- */
-
-/* Text of source, which belongs to cell or was named in its prompt. */
-static void cell_plan_read(Cell *cell, const CellPlan *plan, Cell *source) {
-	if (source->client)
-		cell_ocr(cell, plan, source, NULL);
-	else
-		cell_plan_input(cell, plan, source->content.text);
-}
-
-static void cell_plan_input(Cell *cell, const CellPlan *plan,
-							const char *text) {
-	if (*plan->shell)
-		cell_shell(cell, plan, text);
-	else
-		cell_plan_done(cell, plan, text);
-}
-
-static void cell_set_text(Cell *block, char *text) {
-	free(block->content.text);
-	block->content = (CellText){.text = text};
-	cell_changed(block);
-}
-
-static void cell_plan_done(Cell *cell, const CellPlan *plan,
-						   const char *text) {
-	char msg[64];
-	if (plan->target) {
-		Cell *t = cell_by_number(plan->target);
-		if (!t) {
-			snprintf(msg, sizeof(msg), "no cell %ld", plan->target);
-			cell_say(cell, true, msg);
-		} else if (t->client) {
-			const char *err = cell_type_text(t, text);
-			cell_say(cell, err, err ? err : "typed");
-		} else {
-			cell_set_text(t, strdup(text));
-			cell_say(cell, false, "done");
-		}
-		return;
-	}
-	cell_drop_box(cell);
-	cell->out.text = strdup(text);
-	cell->box = wlr_scene_buffer_create(cell->tree, NULL);
-	/* the box can reach past the window's edge */
-	if (cell->client)
-		wlr_scene_node_raise_to_top(&cell->client->scene->node);
-	snprintf(msg, sizeof(msg), "%ld characters", g_utf8_strlen(text, -1));
-	cell_say(cell, false, msg);
-}
-
-static void cell_plan_start(Cell *cell, const CellPlan *plan) {
-	char msg[64];
-	Cell *source = cell;
-
-	switch (plan->source) {
-	case CELL_FROM_COMMAND:
-		cell_plan_input(cell, plan, "");
-		return;
-	case CELL_FROM_REGION:
-		cell_select_start(cell, plan);
-		return;
-	case CELL_FROM_CELL:
-		if (!(source = cell_by_number(plan->cell))) {
-			snprintf(msg, sizeof(msg), "no cell %ld", plan->cell);
-			cell_say(cell, true, msg);
-			return;
-		}
-		break;
-	case CELL_FROM_READ:
-		break;
-	}
-	cell_plan_read(cell, plan, source);
 }

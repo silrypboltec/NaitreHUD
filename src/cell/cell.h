@@ -17,7 +17,7 @@
 #include <wlr/render/wlr_texture.h>
 
 #define CELL_INPUT_MAX 1024
-#define CELL_HINTS 8
+#define CELL_HINTS 14
 
 enum CellFilter {
 	CELL_FILTER_NONE,
@@ -80,11 +80,18 @@ struct Cell {
 	bool list_all;	  /* Tab was pressed in an empty prompt */
 	int32_t hint;	  /* highlighted suggestion */
 	CellText out;	  /* text of the box */
-	CellJob *job;
+	CellNode *program; /* running command, see run.h */
+	CellJob *job;	   /* the part of it being waited for */
+	char *piped;	   /* stdin: what a linked cell sent last */
+	uint32_t to;	   /* cell the output is linked to, or 0 */
+	struct wlr_scene_tree *line; /* drawing of the link, see link.h */
+	struct wlr_buffer *dash;
+	float dash_look[6]; /* color, angle and scale of it */
 	enum CellFilter filter;
 	struct wl_list filtered; /* CellFiltered */
 
 	/* blocks only */
+	bool standalone; /* has a prompt even while they are toggled off */
 	CellText content;
 	bool collapsed;
 	uint32_t parent; /* cell it is attached below, 0 once moved */
@@ -98,8 +105,10 @@ static struct wl_list cells = {.prev = &cells, .next = &cells};
 static bool cell_prompt_on = false;
 static bool cell_active = false;	 /* the focused cell's prompt has the keys */
 static Cell *cell_block_focus = NULL; /* else the focused window is meant */
+static uint32_t cell_selection_owner; /* window text was last selected in */
 
 static void cell_job_cancel(Cell *cell);
+static void cell_unlink(Cell *cell);
 static bool cell_is_selecting(Cell *cell);
 static void cell_pointer_forget(Cell *cell);
 static void cell_filter_clear(Cell *cell);
@@ -183,11 +192,19 @@ static void cell_hide(Cell *cell) {
 	cell->hints = NULL;
 }
 
+/* Ends the running command. */
+static void cell_stop(Cell *cell) {
+	cell_job_cancel(cell);
+	cell_node_free(cell->program);
+	cell->program = NULL;
+}
+
 static void cell_free(Cell *cell) {
 	if (!cell)
 		return;
-	cell_job_cancel(cell);
+	cell_stop(cell);
 	cell_pointer_forget(cell);
+	cell_unlink(cell);
 	cell_filter_clear(cell);
 	cell_drop_box(cell);
 	if (cell_block_focus == cell)
@@ -200,6 +217,7 @@ static void cell_free(Cell *cell) {
 		cairo_surface_destroy(cell->image);
 	wl_list_remove(&cell->link);
 	free(cell->content.text);
+	free(cell->piped);
 	free(cell);
 }
 
@@ -212,6 +230,16 @@ static void cell_say(Cell *cell, bool failed, const char *msg) {
 	snprintf(cell->result, sizeof(cell->result), "%s", msg);
 	cell->failed = failed;
 	cell_changed(cell);
+}
+
+static void cell_fail(Cell *cell, const char *msg) {
+	cell_stop(cell);
+	cell_say(cell, true, msg);
+}
+
+/* Whether its prompt is shown. */
+static bool cell_prompting(Cell *cell) {
+	return cell_prompt_on || cell->standalone;
 }
 
 /* The cell that is selected, whether or not its prompt has the keys. */
@@ -286,4 +314,25 @@ static struct wlr_box cell_screen_box(Cell *cell) {
 		c->scene->node.x + bw, c->scene->node.y + bw,
 		(int32_t)round(c->animation.current.width * z) - 2 * bw,
 		(int32_t)round(c->animation.current.height * z) - 2 * bw};
+}
+
+/* The cell a command names, 0 being the one it runs in. Fails it if there is
+ * none. */
+static Cell *cell_named(Cell *cell, long number) {
+	char msg[64];
+	Cell *named = number ? cell_by_number(number) : cell;
+	if (!named) {
+		snprintf(msg, sizeof(msg), "no cell %ld", number);
+		cell_fail(cell, msg);
+	}
+	return named;
+}
+
+/* Remembers which window the primary selection comes from: the source itself
+ * does not tell. */
+static void cell_note_selection(struct wl_listener *listener, void *data) {
+	Client *c = NULL;
+	LayerSurface *l = NULL;
+	toplevel_from_wlr_surface(seat->keyboard_state.focused_surface, &c, &l);
+	cell_selection_owner = c ? c->ipc_id : 0;
 }

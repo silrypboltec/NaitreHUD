@@ -669,6 +669,7 @@ static void setgaps(int32_t oh, int32_t ov, int32_t ih, int32_t iv);
 
 static void setmon(Client *c, Monitor *m, uint32_t newtags, bool focus);
 static void setpsel(struct wl_listener *listener, void *data);
+static void cell_note_selection(struct wl_listener *listener, void *data);
 static void setsel(struct wl_listener *listener, void *data);
 static void setup(void);
 static void startdrag(struct wl_listener *listener, void *data);
@@ -953,6 +954,7 @@ static struct wl_listener output_power_mgr_set_mode = {.notify =
 static struct wl_listener request_activate = {.notify = urgent};
 static struct wl_listener request_cursor = {.notify = setcursor};
 static struct wl_listener request_set_psel = {.notify = setpsel};
+static struct wl_listener set_psel = {.notify = cell_note_selection};
 static struct wl_listener request_set_sel = {.notify = setsel};
 static struct wl_listener request_set_cursor_shape = {.notify = setcursorshape};
 static struct wl_listener request_start_drag = {.notify = requeststartdrag};
@@ -2052,7 +2054,7 @@ buttonpress(struct wl_listener *listener, void *data) {
 				return;
 			}
 		}
-		if (cell_button(event, surface))
+		if (cell_button(event, surface, mods))
 			return;
 		break;
 	case WL_POINTER_BUTTON_STATE_RELEASED:
@@ -2177,6 +2179,7 @@ void cleanuplisteners(void) {
 	wl_list_remove(&request_activate.link);
 	wl_list_remove(&request_cursor.link);
 	wl_list_remove(&request_set_psel.link);
+	wl_list_remove(&set_psel.link);
 	wl_list_remove(&request_set_sel.link);
 	wl_list_remove(&request_set_cursor_shape.link);
 	wl_list_remove(&request_start_drag.link);
@@ -4460,6 +4463,7 @@ void rendermon(struct wl_listener *listener, void *data) {
 	}
 
 	cell_draw_blocks();
+	need_more_frames = cell_draw_links() || need_more_frames;
 
 	// 只有在需要帧时才构建和提交状态
 	if (allow_tearing && frame_allow_tearing) {
@@ -5436,6 +5440,7 @@ void setup(void) {
 	wl_signal_add(&seat->events.request_set_selection, &request_set_sel);
 	wl_signal_add(&seat->events.request_set_primary_selection,
 				  &request_set_psel);
+	wl_signal_add(&seat->events.set_primary_selection, &set_psel);
 	wl_signal_add(&seat->events.request_start_drag, &request_start_drag);
 	wl_signal_add(&seat->events.start_drag, &start_drag);
 

@@ -251,21 +251,23 @@ static void cell_filter_clear(Cell *cell) {
 	}
 }
 
-static void cell_filter_toggle(Cell *cell, const char *name) {
+/* Returns whether there is such a filter. */
+static bool cell_filter_toggle(Cell *cell, const char *name) {
 	char msg[64];
-	size_t n = strcspn(name += strspn(name, " (\""), " )\"");
+	size_t n = strlen(name);
 
 	for (int32_t i = 0; cell_filters[i].text; i++) {
-		if (strlen(cell_filters[i].text) != n ||
-			strncmp(cell_filters[i].text, name, n))
+		/* the suggestions include the closing parenthesis */
+		if (strncmp(cell_filters[i].text, name, n) ||
+			cell_filters[i].text[n] != ')')
 			continue;
 		bool on = (int32_t)cell->filter != i + 1;
 		cell_filter_clear(cell);
 		cell->filter = on ? i + 1 : CELL_FILTER_NONE;
-		snprintf(msg, sizeof(msg), "%s %s", cell_filters[i].text,
+		snprintf(msg, sizeof(msg), "%s %s", name,
 				 on ? "on" : "off");
 		cell_say(cell, false, msg);
-		return;
+		return true;
 	}
-	cell_say(cell, true, "monochrome, invert, red, green or blue");
+	return false;
 }

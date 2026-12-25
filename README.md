@@ -176,32 +176,54 @@ bind=Alt,t,toggle_cell_prompt
 While the prompts are visible, the keyboard goes to the prompt of the focused window. Click into a window (or press `Escape` in an empty prompt) to type into the window itself, and click a prompt to use it again. The colors follow `focuscolor` and `bordercolor`. Windows are numbered in the order they were opened, across all workspaces, and closing one closes the gap in the numbering.
 
 ### Commands
-1. `exit` - Close the window.
-2. `12 + 13` - Calculate. Supports `+ - * / %`, decimals and parentheses, e.g. `(1*10)*(2.5*4)`.
-3. `read` - Extract the text visible in the window into a box next to the prompt, which can be dragged and dropped into any application that accepts text. Uses OCR, so it requires [tesseract](https://github.com/tesseract-ocr/tesseract) with English data (included in the Nix package).
-4. `type <cell> <text>` - Type text into another window, e.g. `type 2 "Hello World"`. Inside quotes, `\n` presses Return and `\t` presses Tab. If the target is a block (see below), the text is appended to it.
-5. `read(region)` - Like `read`, but only for a rectangle you draw inside the window with the mouse. `Escape` cancels.
-6. `capture` - Save a screenshot of the window's contents to `$HOME` as `<application>-<date>-<random id>.png`. An active filter is included.
-7. `filter <name>` - Recolor the window: `monochrome`, `invert`, `red`, `green` or `blue`. Repeating the command restores the original colors.
-8. `launch("firefox --private-window")` - Start any program.
-9. `pipe(...)` - Send text through shell commands, and show the output in a box next to the prompt. Quoted arguments are always shell commands:
+Every command has the form `name(arguments)`, and commands that give text can be used as arguments of others.
+1. `calc(1+1*(4*5))` - Calculate. Supports `+ - * / %`, decimals and parentheses. Commands inside are replaced by their text: `calc(stdin * 2)`.
+2. `read` - Extract the text visible in the window into a box next to the prompt, which can be dragged and dropped into any application that accepts text. Uses OCR, so it requires [tesseract](https://github.com/tesseract-ocr/tesseract) with English data (included in the Nix package).
+	- `read(2)` - The text of cell 2 instead, from anywhere.
+	- `read(region)` - Only a rectangle you draw with the mouse. `Escape` cancels.
+	- `read(selection)` - The text selected in the window. Not OCR, but the application has to support the primary selection (middle-click paste).
+	- `read(2, region)` and `read(2, selection)` - The same for cell 2.
+3. `string(Hello World)` - Text as it is, without quotes. `\n` is Return, `\t` is Tab, and `\(` `\)` are parentheses without a counterpart. `"Hello World"` is the same.
+4. `type(2, string(Hello World))` - Type text into window 2, or append it to block 2 (see below). Further arguments are added to the text: `type(2, string(Sum: ), calc(1+2))`. Every line break in the text presses Return.
+5. `!(ls ~ | sort)` - Run a shell command and take its output. Quotes work as in any shell.
+6. `pipe(...)` - Send text through any number of shell commands. The first argument may also be a cell number or a shell command. If the last argument is a cell number, the output is typed into that window, or replaces the text of that block:
 ```
-pipe(read(region), "figlet")      # text from the window into figlet
-pipe("ls ~", "sort -r", "head")   # any number of commands
-pipe(3, "wc -l")                  # the text of cell 3 as the input
-pipe(read, "tr a-z A-Z", 2)       # type the output into window 2, or replace the text of block 2
+pipe(read(region), !(figlet))
+pipe(1, !(tr '[:lower:]' '[:upper:]'))
+pipe(!(ls ~), !(sort -r), !(head), 2)
+type(2, pipe(read(1), !(grep -E "SKILL"), !(awk '{print $2}')))
 ```
-A running command is stopped with `Escape`. Output is limited to 1 MiB.
+7. `launch(!(firefox --private-window))` - Start any program.
+8. `filter(invert)` - Recolor the window: `monochrome`, `invert`, `red`, `green` or `blue`. Repeating the command restores the original colors.
+9. `capture` - Save a screenshot of the window's contents to `$HOME` as `<application>-<date>-<random id>.png`. An active filter is included.
+10. `exit` - Close the window. `exit(2)` closes cell 2.
+
+A running command is stopped with `Escape`. Output is limited to 1 MiB. Inside `pipe` and `launch`, `"command"` is the same as `!(command)`.
 
 ### Completion
 Matching commands, filters and programs are listed while typing. `Tab` accepts the highlighted one, `Up`/`Down` change the highlight, and `Tab` in an empty prompt lists all commands.
+
+### Prompts Without a Window
+```
+bind=Alt,n,new_cell_prompt
+```
+This opens a prompt of its own, whether or not the other prompts are visible. It has a number and takes all commands, e.g. to launch applications. Drag its title to move it, and close it with `exit`.
 
 ### Blocks
 Right-click an output box to turn it into a block: a small window of its own, with a number and a prompt that takes the same commands as any other window.
 - It starts attached to the bottom of the window it came from. Drag its title to move it anywhere.
 - `[-]` / `[+]` in the title collapses and expands it, and the mouse wheel scrolls long text.
-- Drag its text into applications as often as you like, or use its number in `type` and `pipe`.
+- Drag its text into applications as often as you like, or use its number in other commands.
 - It stays visible when the prompts are toggled off. `exit` in its prompt closes it.
+
+### Links
+Hold `Shift` and drag with the left mouse button from one cell to another to link them. A dashed line moves from the first to the second, and the output of every command run in the first now goes into the prompt of the second. `Shift`+click the first cell to remove the link. A cell sends to one other cell, but can receive from several.
+
+If the receiving prompt contains a command that uses `stdin`, the prompt is left alone and the text is only stored as `stdin`, to be used when you run the command:
+```
+pipe(stdin, !(sort -u))
+type(3, string(Result: ), stdin)
+```
 
 ## Hiding Windows From Screen Capture
 

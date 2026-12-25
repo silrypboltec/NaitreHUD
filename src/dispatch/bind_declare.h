@@ -76,6 +76,7 @@ int32_t infinite_center(const Arg *arg);
 int32_t infinite_pan(const Arg *arg);
 int32_t infinimap(const Arg *arg);
 int32_t toggle_cell_prompt(const Arg *arg);
+int32_t new_cell_prompt(const Arg *arg);
 int32_t infinite_call_window(const Arg *arg);
 int32_t infinite_zoom(const Arg *arg);
 int32_t scroller_stack_left(const Arg *arg);

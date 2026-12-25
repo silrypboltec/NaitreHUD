@@ -1001,6 +1001,8 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
 		func = infinimap;
 	} else if (strcmp(func_name, "toggle_cell_prompt") == 0) {
 		func = toggle_cell_prompt;
+	} else if (strcmp(func_name, "new_cell_prompt") == 0) {
+		func = new_cell_prompt;
 	} else if (strcmp(func_name, "infinite_pan") == 0) {
 		func = infinite_pan;
 	} else if (strcmp(func_name, "infinite_zoom") == 0) {

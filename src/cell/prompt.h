@@ -1,115 +1,17 @@
 /* Cell prompts: a numbered command prompt on the top-left corner of every
- * window. Running commands and editing the input line. */
+ * window, and on blocks. Editing the input line. */
 #include "cell.h"
 #include "filter.h"
 #include "draw.h"
 #include "type.h"
-static void cell_select_start(Cell *cell, const CellPlan *plan);
 #include "job.h"
+#include "link.h"
 #include "pointer.h"
+#include "run.h"
 
 static uint32_t cell_held[32]; /* keycodes whose release is ours too */
 
-/* ---- commands ---- */
-
-static const char *cell_run_type(const char *args) {
-	static char err[64];
-	char text[CELL_INPUT_MAX];
-	long number;
-	const char *msg = cell_parse_type(args, &number, text);
-	if (msg)
-		return msg;
-	Cell *target = cell_by_number(number);
-	if (!target) {
-		snprintf(err, sizeof(err), "no cell %ld", number);
-		return err;
-	}
-	if (target->client)
-		return cell_type_text(target, text);
-	char *joined = g_strconcat(target->content.text, text, NULL);
-	cell_set_text(target, strdup(joined));
-	g_free(joined);
-	return NULL;
-}
-
-static const char *cell_run_launch(const char *args) {
-	static char err[CELL_INPUT_MAX + 32];
-	char cmd[CELL_INPUT_MAX], word[CELL_INPUT_MAX];
-	const char *msg = cell_parse_launch(args, cmd);
-	if (msg)
-		return msg;
-	/* a plain first word has to be a program; leave the rest to the shell */
-	size_t n = strspn(cmd, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-						   "0123456789_.+-/");
-	if (n && (!cmd[n] || cmd[n] == ' ')) {
-		g_strlcpy(word, cmd, n + 1);
-		char *path = g_find_program_in_path(word);
-		if (!path) {
-			snprintf(err, sizeof(err), "%s: not found", word);
-			return err;
-		}
-		g_free(path);
-	}
-	spawn_shell(&(Arg){.v = cmd});
-	return NULL;
-}
-
-/* May free the cell. */
-static void cell_run(Cell *cell) {
-	const char *cmd = cell->input, *err;
-	char msg[64];
-	double v;
-
-	g_strstrip(cell->input);
-	cell->caret = strlen(cell->input);
-	if (!*cmd || cell->job)
-		return;
-	if (!strcmp(cmd, "exit")) {
-		if (!cell->client) {
-			cell_free(cell);
-			request_fresh_all_monitors();
-			return;
-		}
-		cell->input[0] = '\0';
-		cell->result[0] = '\0';
-		cell->caret = 0;
-		cell_changed(cell);
-		pending_kill_client(cell->client);
-	} else if (!strcmp(cmd, "capture")) {
-		cell_capture(cell);
-	} else if (!strncmp(cmd, "filter", 6)) {
-		cell_filter_toggle(cell, cmd + 6);
-	} else if (!strncmp(cmd, "launch", 6)) {
-		err = cell_run_launch(cmd + 6);
-		cell_say(cell, err, err ? err : "launched");
-	} else if (!strncmp(cmd, "type", 4)) {
-		err = cell_run_type(cmd + 4);
-		cell_say(cell, err, err ? err : "typed");
-	} else if (!strncmp(cmd, "read", 4) || !strncmp(cmd, "pipe", 4)) {
-		CellPlan plan;
-		if ((err = cell_parse_plan(cmd, &plan)))
-			cell_say(cell, true, err);
-		else
-			cell_plan_start(cell, &plan);
-	} else if ((err = cell_eval(cmd, &v))) {
-		cell_say(cell, true, err);
-	} else {
-		snprintf(msg, sizeof(msg), "%.15g", v == 0 ? 0.0 : v);
-		cell_say(cell, false, msg);
-	}
-}
-
 /* ---- input line ---- */
-
-/* Replaces the bytes from start to the caret. */
-static void cell_insert(Cell *cell, size_t start, const char *text) {
-	size_t n = strlen(text), rest = strlen(cell->input + cell->caret) + 1;
-	if (start + n + rest > CELL_INPUT_MAX)
-		return;
-	memmove(cell->input + start + n, cell->input + cell->caret, rest);
-	memcpy(cell->input + start, text, n);
-	cell->caret = start + n;
-}
 
 /* Tab, Up and Down. True when there was something to do. */
 static bool cell_use_hints(Cell *cell, xkb_keysym_t sym) {
@@ -156,8 +58,8 @@ static void cell_edit(Cell *cell, struct xkb_state *state, uint32_t keycode,
 	}
 	if (sym == XKB_KEY_Escape) {
 		/* first stops or clears the cell, then hands the keys back */
-		if (cell->job) {
-			cell_job_cancel(cell);
+		if (cell->program) {
+			cell_stop(cell);
 			cell_say(cell, false, "cancelled");
 			return;
 		}
@@ -168,7 +70,7 @@ static void cell_edit(Cell *cell, struct xkb_state *state, uint32_t keycode,
 		} else {
 			cell_active = false;
 		}
-	} else if (cell->job) {
+	} else if (cell->program) {
 		return;
 	} else if (sym == XKB_KEY_BackSpace) {
 		if (cell->caret)
@@ -212,14 +114,17 @@ static Cell *cell_key_target(void) {
 	struct wlr_surface *focused = seat->keyboard_state.focused_surface;
 	if (c && !cell_has_number(c))
 		c = NULL;
-	if (!cell_prompt_on || !cell_active || locked || exclusive_focus)
+	if (!cell_active || locked || exclusive_focus)
 		return NULL;
 	/* launchers, popups and the like keep their keyboard focus */
 	if (!cell_typing.pending && focused && !(c && focused == client_surface(c)))
 		return NULL;
 	if (cell_block_focus)
-		return cell_block_focus->tree->node.enabled ? cell_block_focus : NULL;
-	return c && (focused || cell_typing.pending) ? cell_get(c) : NULL;
+		return cell_block_focus->tree->node.enabled &&
+					   cell_prompting(cell_block_focus)
+				   ? cell_block_focus
+				   : NULL;
+	return cell_prompt_on && c && (focused || cell_typing.pending) ? cell_get(c) : NULL;
 }
 
 static bool cell_key_held(uint32_t keycode) {
@@ -278,5 +183,26 @@ int32_t toggle_cell_prompt(const Arg *arg) {
 	cell_block_focus = NULL;
 	cell_forget_programs(); /* new ones may have been installed */
 	request_fresh_all_monitors();
+	return 0;
+}
+
+/* A prompt of its own in the middle of the screen, bound to no window. */
+int32_t new_cell_prompt(const Arg *arg) {
+	Cell *cell;
+	int32_t shift = 0;
+
+	if (!selmon || locked)
+		return 0;
+	if (cell_select.cell)
+		cell_select_cancel();
+	wl_list_for_each(cell, &cells, link) shift += cell->standalone ? 30 : 0;
+	cell = cell_create_block("cell", strdup(""));
+	cell->standalone = true;
+	cell->mon = selmon;
+	cell->tags = selmon->tagset[selmon->seltags];
+	cell->x = selmon->m.x + (selmon->m.width - CELL_MIN_W) / 2 + shift % 240;
+	cell->y = selmon->m.y + selmon->m.height / 3 + shift % 240;
+	infinite_to_world(selmon, cell->x, cell->y, &cell->x, &cell->y);
+	cell_changed(cell);
 	return 0;
 }

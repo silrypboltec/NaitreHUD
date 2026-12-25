@@ -1,0 +1,272 @@
+/* Running commands. A command is a tree (see eval.h) whose nodes are worked
+ * off one after the other; the cell waits wherever one needs a job. */
+
+/* ---- input ---- */
+
+/* Replaces the bytes from start to the caret. */
+static void cell_insert(Cell *cell, size_t start, const char *text) {
+	size_t n = strlen(text), rest = strlen(cell->input + cell->caret) + 1;
+	if (start + n + rest > CELL_INPUT_MAX)
+		return;
+	memmove(cell->input + start + n, cell->input + cell->caret, rest);
+	memcpy(cell->input + start, text, n);
+	cell->caret = start + n;
+}
+
+/* As much of text as fits into room bytes of a prompt, on one line. */
+static char *cell_one_line(const char *text, size_t room) {
+	char *line = g_strndup(text, room), *bad;
+	/* do not cut a character in half */
+	if (!g_utf8_validate(line, -1, (const char **)&bad))
+		*bad = '\0';
+	for (char *p = line; *p; p++) {
+		if ((uint8_t)*p < ' ')
+			*p = ' ';
+	}
+	return line;
+}
+
+/* Text from a linked cell: becomes stdin, and is put into the prompt unless a
+ * command there uses stdin. */
+static void cell_receive(Cell *cell, const char *text) {
+	char *old = cell->piped ? cell_one_line(cell->piped, CELL_INPUT_MAX - 1)
+							: g_strdup("");
+	free(cell->piped);
+	cell->piped = strdup(text);
+	if (!cell->program) {
+		if (!cell_wants_stdin(cell->input)) {
+			/* replaces a finished command or the text sent before */
+			if (*cell->result || !strcmp(cell->input, old)) {
+				cell->input[0] = '\0';
+				cell->caret = 0;
+			}
+			char *line = cell_one_line(
+				text, CELL_INPUT_MAX - 1 - strlen(cell->input));
+			cell_insert(cell, cell->caret, line);
+			g_free(line);
+		}
+		cell->result[0] = '\0'; /* back to the command, ready to run */
+	}
+	g_free(old);
+	cell_changed(cell);
+}
+
+/* ---- commands ---- */
+
+static void cell_set_text(Cell *block, char *text) {
+	free(block->content.text);
+	block->content = (CellText){.text = text};
+	cell_changed(block);
+}
+
+/* Returns an error message or NULL. */
+static const char *cell_run_launch(const char *cmd) {
+	static char err[CELL_INPUT_MAX + 32];
+	char word[CELL_INPUT_MAX];
+
+	if (!cmd[strspn(cmd, " \t\n")])
+		return "nothing to launch";
+	/* a plain first word has to be a program; leave the rest to the shell */
+	size_t n = strspn(cmd, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+						   "0123456789_.+-/");
+	if (n && n < sizeof(word) && (!cmd[n] || cmd[n] == ' ')) {
+		g_strlcpy(word, cmd, n + 1);
+		char *path = g_find_program_in_path(word);
+		if (!path) {
+			snprintf(err, sizeof(err), "%s: not found", word);
+			return err;
+		}
+		g_free(path);
+	}
+	spawn_shell(&(Arg){.v = (char *)cmd});
+	return NULL;
+}
+
+/* May free the cell. */
+static void cell_run_exit(Cell *cell, long number) {
+	Cell *target = cell_named(cell, number);
+	if (!target)
+		return;
+	cell_stop(cell);
+	if (target == cell) {
+		cell->input[0] = '\0';
+		cell->result[0] = '\0';
+		cell->caret = 0;
+		cell_changed(cell);
+	} else {
+		cell_say(cell, false, "closed");
+	}
+	if (target->client) {
+		pending_kill_client(target->client);
+	} else {
+		cell_free(target);
+		request_fresh_all_monitors();
+	}
+}
+
+/* Text for a cell named in the command. */
+static bool cell_run_type(Cell *cell, CellNode *n, const char *text) {
+	Cell *target = cell_named(cell, n->cell);
+	if (!target)
+		return false;
+	if (target->client) {
+		const char *err = cell_type_text(target, text);
+		if (err) {
+			cell_fail(cell, err);
+			return false;
+		}
+		cell_say(cell, false, "typed");
+		return true;
+	}
+	char *all = g_strconcat(n->kind == CELL_TYPE ? target->content.text : "",
+							text, NULL);
+	cell_set_text(target, strdup(all));
+	g_free(all);
+	cell_say(cell, false, "done");
+	return true;
+}
+
+static void cell_run_read(Cell *cell, CellNode *n) {
+	Cell *source = cell_named(cell, n->cell);
+	if (!source)
+		return;
+	if (n->part == CELL_REGION)
+		cell_select_start(cell, source);
+	else if (n->part == CELL_SELECTION)
+		cell_read_selection(cell, source);
+	else if (source->client)
+		cell_ocr(cell, source, NULL);
+	else if (*source->content.text)
+		n->value = strdup(source->content.text);
+	else
+		cell_fail(cell, "there is no text in this cell");
+}
+
+/* Works on a node whose kids are done. When it has no value afterwards, the
+ * command has ended or waits for a job. May free the cell. */
+static void cell_run_node(Cell *cell, CellNode *n) {
+	const char *err;
+	char *text = NULL;
+	char number[32];
+	double v;
+
+	switch (n->kind) {
+	case CELL_TEXT:
+		break; /* has its value from the start */
+	case CELL_STDIN:
+		if (cell->piped)
+			n->value = strdup(cell->piped);
+		else
+			cell_fail(cell, "nothing was piped into this cell yet");
+		break;
+	case CELL_READ:
+		cell_run_read(cell, n);
+		break;
+	case CELL_SHELL:
+		if (n->text)
+			cell_shell(cell, n->text, n->kids ? n->kids->value : "");
+		else
+			n->value = strdup(n->kids->value);
+		break;
+	case CELL_CALC:
+		text = cell_join(n);
+		if ((err = cell_eval(text, &v))) {
+			cell_fail(cell, err);
+		} else {
+			snprintf(number, sizeof(number), "%.15g", v == 0 ? 0.0 : v);
+			n->value = strdup(number);
+		}
+		break;
+	case CELL_SEND:
+	case CELL_TYPE:
+		text = cell_join(n);
+		if (cell_run_type(cell, n, text))
+			n->value = strdup(text);
+		break;
+	case CELL_FILTER:
+		if (cell_filter_toggle(cell, n->text))
+			n->value = strdup("");
+		else
+			cell_fail(cell, "monochrome, invert, red, green or blue");
+		break;
+	case CELL_LAUNCH:
+		text = cell_join(n);
+		if ((err = cell_run_launch(text))) {
+			cell_fail(cell, err);
+		} else {
+			n->value = strdup("");
+			cell_say(cell, false, "launched");
+		}
+		break;
+	case CELL_CAPTURE:
+		cell_capture(cell);
+		break;
+	case CELL_EXIT:
+		cell_run_exit(cell, n->cell);
+		break;
+	}
+	free(text);
+}
+
+/* The command is done and gave text. */
+static void cell_output(Cell *cell, enum CellKind kind, const char *text) {
+	Cell *to = cell->to ? cell_by_id(cell->to) : NULL;
+	bool calc = kind == CELL_CALC;
+	char msg[128];
+
+	if (to) {
+		cell_drop_box(cell);
+		snprintf(msg, sizeof(msg), "%s%ssent to %d", calc ? text : "",
+				 calc ? ", " : "", cell_number(to->id));
+		cell_receive(to, text);
+	} else if (calc) {
+		snprintf(msg, sizeof(msg), "%s", text);
+	} else {
+		cell_drop_box(cell);
+		cell->out.text = strdup(text);
+		cell->box = wlr_scene_buffer_create(cell->tree, NULL);
+		/* the box can reach past the window's edge */
+		if (cell->client)
+			wlr_scene_node_raise_to_top(&cell->client->scene->node);
+		snprintf(msg, sizeof(msg), "%ld characters", g_utf8_strlen(text, -1));
+	}
+	cell_say(cell, false, msg);
+}
+
+/* Continues the command as far as possible. May free the cell. */
+static void cell_step(Cell *cell) {
+	CellNode *n;
+	while ((n = cell_next(cell->program))) {
+		CellNode *root = cell->program;
+		/* these end the command, and exit even the cell */
+		bool last = n->kind == CELL_EXIT;
+		cell_run_node(cell, n);
+		if (last || cell->program != root || !n->value)
+			return;
+	}
+	n = cell->program;
+	cell->program = NULL;
+	if (n->kind < CELL_SEND)
+		cell_output(cell, n->kind, n->value);
+	cell_node_free(n);
+}
+
+/* The job the command waited for is done. */
+static void cell_resume(Cell *cell, const char *text) {
+	cell_next(cell->program)->value = strdup(text);
+	cell_step(cell);
+}
+
+/* May free the cell. */
+static void cell_run(Cell *cell) {
+	const char *err;
+
+	g_strstrip(cell->input);
+	cell->caret = strlen(cell->input);
+	if (!*cell->input || cell->program)
+		return;
+	if ((cell->program = cell_parse(cell->input, &err)))
+		cell_step(cell);
+	else
+		cell_say(cell, true, err);
+}

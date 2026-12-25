@@ -27,8 +27,8 @@ static struct {
 } cell_move;
 
 static struct {
-	Cell *cell; /* NULL when not selecting */
-	CellPlan plan;
+	Cell *cell;	  /* that waits for it, NULL when not selecting */
+	Cell *source; /* to select in */
 	bool dragging;
 	double x, y; /* where the drag began */
 	struct wlr_box box;
@@ -175,7 +175,9 @@ static void cell_start_drag(Cell *cell, bool box,
 
 /* ---- selecting a region ---- */
 
-static bool cell_is_selecting(Cell *cell) { return cell_select.cell == cell; }
+static bool cell_is_selecting(Cell *cell) {
+	return cell_select.cell && cell_select.source == cell;
+}
 
 static void cell_select_show(struct wlr_box b) {
 	const struct wlr_box parts[] = {
@@ -193,13 +195,19 @@ static void cell_select_show(struct wlr_box b) {
 	}
 }
 
-static void cell_select_start(Cell *cell, const CellPlan *plan) {
+static void cell_select_start(Cell *cell, Cell *source) {
 	float fill[4], edge[4];
+	int32_t x, y;
 
-	if (cell_select.cell)
+	if (cell_select.cell ||
+		!wlr_scene_node_coords(source->client ? &source->client->scene->node
+											  : &source->tree->node,
+							   &x, &y)) {
+		cell_fail(cell, "this cell is not visible");
 		return;
+	}
 	cell_select.cell = cell;
-	cell_select.plan = *plan;
+	cell_select.source = source;
 	cell_select.dragging = false;
 	for (size_t i = 0; i < 4; i++) { /* premultiplied */
 		edge[i] = i < 3 ? focuscolor[i] : 1;
@@ -211,27 +219,27 @@ static void cell_select_start(Cell *cell, const CellPlan *plan) {
 	for (size_t i = 0; i < LENGTH(cell_select.rects); i++)
 		cell_select.rects[i] =
 			wlr_scene_rect_create(cell_select.tree, 0, 0, i ? edge : fill);
-	cell_select_show(cell_screen_box(cell));
+	cell_select_show(cell_screen_box(source));
 	wlr_seat_pointer_notify_clear_focus(seat);
 	wlr_cursor_set_xcursor(cursor, cursor_mgr, "crosshair");
 	cell_say(cell, false, "select a region (Escape cancels)");
 }
 
 static void cell_select_stop(void) {
-	Cell *cell = cell_select.cell;
 	cell_select.cell = NULL;
 	wlr_scene_node_destroy(&cell_select.tree->node);
 	motionnotify(0, NULL, 0, 0, 0, 0);
-	cell_changed(cell);
+	request_fresh_all_monitors();
 }
 
 static void cell_select_cancel(void) {
+	cell_stop(cell_select.cell);
 	cell_say(cell_select.cell, false, "cancelled");
 	cell_select_stop();
 }
 
 static void cell_select_motion(void) {
-	struct wlr_box in = cell_screen_box(cell_select.cell), b;
+	struct wlr_box in = cell_screen_box(cell_select.source), b;
 	if (!cell_select.dragging)
 		return;
 	b.x = (int32_t)MIN(cursor->x, cell_select.x);
@@ -245,9 +253,9 @@ static void cell_select_motion(void) {
 }
 
 static void cell_select_finish(void) {
-	Cell *cell = cell_select.cell;
-	struct wlr_box in = cell_screen_box(cell), b = cell_select.box;
-	double z = cell_zoom(cell);
+	Cell *cell = cell_select.cell, *source = cell_select.source;
+	struct wlr_box in = cell_screen_box(source), b = cell_select.box;
+	double z = cell_zoom(source);
 
 	if (b.width < 5 || b.height < 5) {
 		cell_select_cancel();
@@ -258,7 +266,7 @@ static void cell_select_finish(void) {
 							 (int32_t)ceil(b.width / z),
 							 (int32_t)ceil(b.height / z)};
 	cell_select_stop();
-	cell_ocr(cell, &cell_select.plan, cell, &region);
+	cell_ocr(cell, source, &region);
 }
 
 /* ---- events ---- */
@@ -268,9 +276,14 @@ static void cell_pointer_forget(Cell *cell) {
 		cell_drag.cell = NULL;
 	if (cell_move.cell == cell)
 		cell_move.cell = NULL;
-	if (cell_select.cell == cell) {
-		cell_select.cell = NULL;
+	if (cell_linking.from == cell)
+		cell_linking.from = NULL;
+	if (cell_select.cell &&
+		(cell_select.cell == cell || cell_select.source == cell)) {
 		wlr_scene_node_destroy(&cell_select.tree->node);
+		if (cell_select.cell != cell)
+			cell_fail(cell_select.cell, "the window was closed");
+		cell_select.cell = NULL;
 	}
 }
 
@@ -278,6 +291,10 @@ static void cell_pointer_forget(Cell *cell) {
 static bool cell_motion(void) {
 	if (cell_select.cell) {
 		cell_select_motion();
+		return true;
+	}
+	if (cell_linking.from) { /* drawn up to the cursor */
+		request_fresh_all_monitors();
 		return true;
 	}
 	Cell *b = cell_move.cell;
@@ -296,18 +313,23 @@ static bool cell_motion(void) {
 	return true;
 }
 
+static Cell *cell_create_block(const char *name, char *text) {
+	Cell *b = cell_create(layers[LyrTop], ++ipc_next_client_id);
+	g_strlcpy(b->name, name, sizeof(b->name));
+	b->content.text = text;
+	cell_block_focus = b;
+	cell_active = true;
+	return b;
+}
+
 /* Turns the box into a block of its own, attached below the cell. */
 static void cell_promote(Cell *cell) {
-	Cell *b = cell_create(layers[LyrTop], ++ipc_next_client_id);
-	g_strlcpy(b->name, "text", sizeof(b->name));
-	b->content.text = cell->out.text;
+	Cell *b = cell_create_block("text", cell->out.text);
 	cell->out.text = NULL;
 	cell_drop_box(cell);
 	b->parent = cell->id;
 	b->mon = cell->client ? cell->client->mon : cell->mon;
 	b->tags = cell->client ? cell->client->tags : cell->tags;
-	cell_block_focus = b;
-	cell_active = true;
 	cell_changed(cell);
 }
 
@@ -315,31 +337,63 @@ static void cell_click_block(Cell *b, struct wlr_pointer_button_event *event,
 							 double x, double y) {
 	Cell *o;
 	wlr_scene_node_raise_to_top(&b->tree->node);
-	if (cell_prompt_on) {
+	if (cell_prompting(b)) {
 		cell_block_focus = b;
 		cell_active = true;
 	}
 	if (event->button != BTN_LEFT)
 		return;
-	if (y < b->size.bar && x > b->size.w - 44) {
+	if (*b->content.text && y < b->size.bar && x > b->size.w - 44) {
 		b->collapsed = !b->collapsed;
 		cell_changed(b);
 	} else if (y < b->size.bar) {
 		cell_move.cell = b;
 		cell_move.dx = b->tree->node.x - cursor->x;
 		cell_move.dy = b->tree->node.y - cursor->y;
-	} else if (y >= b->size.body && !b->collapsed) {
+	} else if (y >= b->size.body && *b->content.text && !b->collapsed) {
 		cell_start_drag(b, false, event);
 	}
 	wl_list_for_each(o, &cells, link) o->dirty = true;
 }
 
-/* A selection or a moving block takes all buttons. */
+/* The cell drawn at the cursor, and the node of it that was hit. */
+static Cell *cell_at_cursor(struct wlr_scene_node **node, double *nx,
+							double *ny) {
+	Cell *cell;
+	*node =
+		wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, nx, ny);
+	wl_list_for_each(cell, &cells, link) {
+		if (*node && cell->tree && (*node)->parent == cell->tree)
+			return cell;
+	}
+	return NULL;
+}
+
+/* The window or block at the cursor, if its prompt is shown. */
+static Cell *cell_under_cursor(void) {
+	struct wlr_scene_node *node;
+	double nx, ny;
+	Client *c = NULL;
+	Cell *cell = cell_at_cursor(&node, &nx, &ny);
+	if (!cell) {
+		xytonode(cursor->x, cursor->y, NULL, &c, NULL, NULL, NULL);
+		cell = c && cell_has_number(c) ? cell_get(c) : NULL;
+	}
+	return cell && cell_prompting(cell) ? cell : NULL;
+}
+
+/* A selection, a link or a moving block takes all buttons. */
 static bool cell_grabbed_button(struct wlr_pointer_button_event *event) {
 	bool pressed = event->state == WL_POINTER_BUTTON_STATE_PRESSED;
 
 	if (cell_move.cell && !pressed) {
 		cell_move.cell = NULL;
+		cursor_mode = CurNormal;
+		motionnotify(0, NULL, 0, 0, 0, 0);
+		return true;
+	}
+	if (cell_linking.from) {
+		cell_link_drop(pressed || locked ? NULL : cell_under_cursor());
 		cursor_mode = CurNormal;
 		motionnotify(0, NULL, 0, 0, 0, 0);
 		return true;
@@ -359,27 +413,20 @@ static bool cell_grabbed_button(struct wlr_pointer_button_event *event) {
 	return true;
 }
 
-/* The cell drawn at the cursor, and the node of it that was hit. */
-static Cell *cell_at_cursor(struct wlr_scene_node **node, double *nx,
-							double *ny) {
-	Cell *cell;
-	*node =
-		wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, nx, ny);
-	wl_list_for_each(cell, &cells, link) {
-		if (*node && cell->tree && (*node)->parent == cell->tree)
-			return cell;
-	}
-	return NULL;
-}
-
 /* A button press no mouse binding wanted. True when a cell used it. */
 static bool cell_button(struct wlr_pointer_button_event *event,
-						struct wlr_surface *surface) {
+						struct wlr_surface *surface, uint32_t mods) {
 	struct wlr_scene_node *node;
 	double nx, ny;
 
 	if (locked)
 		return false;
+	if (event->button == BTN_LEFT && CLEANMASK(mods) == WLR_MODIFIER_SHIFT &&
+		(cell_linking.from = cell_under_cursor())) {
+		wlr_seat_pointer_notify_clear_focus(seat);
+		request_fresh_all_monitors();
+		return true;
+	}
 	if (surface) { /* clicked into a window: it gets the keys back */
 		cell_block_focus = NULL;
 		cell_active = false;

@@ -295,8 +295,10 @@ static void cell_get_hints(Cell *cell, CellHints *h) {
 	if (*cell->result || (!*cell->input && !cell->list_all))
 		return;
 
+	char before[CELL_INPUT_MAX];
+	g_strlcpy(before, cell->input, cell->caret + 1);
 	const CellHint *fixed =
-		cell_complete(cell->input, cell->caret, &h->start, &programs);
+		cell_complete(before, &h->start, &programs);
 	const char *word = cell->input + h->start;
 	size_t len = cell->caret - h->start;
 	for (; fixed && fixed->text && h->count < CELL_HINTS; fixed++) {
@@ -334,7 +336,7 @@ static void cell_draw_hints(Cell *cell) {
 	GString *text = g_string_new(NULL);
 	for (int32_t i = 0; i < h.count; i++)
 		g_string_append_printf(text, "%s%-*s%s", i ? "\n" : "",
-							   *h.help[i] ? 14 : 0, h.text[i], h.help[i]);
+							   *h.help[i] ? 12 : 0, h.text[i], h.help[i]);
 	cell->hint = MIN(cell->hint, h.count - 1);
 	if (!cell->hints)
 		cell->hints = wlr_scene_buffer_create(cell->tree, NULL);
@@ -359,8 +361,8 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 	v->number = cell_number(cell->id);
 	v->radius = border_radius;
 	v->selected = cell_selected(cell);
-	v->active = v->selected && cell_active && cell_prompt_on;
-	v->prompt = cell_prompt_on;
+	v->prompt = cell_prompting(cell);
+	v->active = v->selected && cell_active && v->prompt;
 	memcpy(v->color, v->selected ? focuscolor : bordercolor, sizeof(v->color));
 	if (!cell->dirty && !memcmp(v, &cell->view, sizeof(*v)))
 		return;
@@ -368,7 +370,7 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 	cell->dirty = false;
 
 	char title[sizeof(cell->name) + CELL_INPUT_MAX + 64], range[48] = "";
-	bool block = !cell->client, done = *cell->result && v->prompt;
+	bool block = !cell->client && *cell->content.text, done = *cell->result && v->prompt;
 	char *text = NULL;
 	int32_t lines;
 
@@ -379,6 +381,9 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 					 (int32_t)cell->content.scroll + 1,
 					 (int32_t)cell->content.scroll + CELL_BLOCK_LINES, lines);
 	}
+	if (cell->piped && cell_wants_stdin(cell->input))
+		snprintf(range, sizeof(range), "stdin: %ld characters",
+				 g_utf8_strlen(cell->piped, -1));
 	snprintf(title, sizeof(title), "%s[%d]: %s", cell->name, v->number,
 			 done					 ? cell->input
 			 : v->active && !*range ? "(edit)"
@@ -394,10 +399,10 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 					 .failed = done && cell->failed,
 					 .text = text,
 					 .highlight = -1,
-					 .minw = block ? 200 : CELL_MIN_W,
+					 .minw = cell->client || cell->standalone ? CELL_MIN_W : 200,
 					 .maxw = v->maxw,
-					 .filter = block ? cell->filter : CELL_FILTER_NONE,
-					 .image = block ? &cell->image : NULL,
+					 .filter = cell->client ? CELL_FILTER_NONE : cell->filter,
+					 .image = cell->client ? NULL : &cell->image,
 					 .view = v});
 	g_free(text);
 
