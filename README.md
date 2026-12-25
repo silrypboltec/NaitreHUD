@@ -207,12 +207,25 @@ type(2, pipe(read(1), !(grep -E "SKILL"), !(awk '{print $2}')))
 ```
 7. `launch(!(firefox --private-window))` - Start any program inside the cell (see below).
 8. `filter(invert)` - Recolor the window: `monochrome`, `invert`, `red`, `green` or `blue`. Repeating the command restores the original colors.
-9. `capture` - Save a screenshot of the window's contents to `$HOME` as `<application>-<date>-<random id>.png`. An active filter is included.
+9. `capture` - Copy a screenshot of the entire screen (all monitors) to the clipboard. Requires [grim](https://gitlab.freedesktop.org/emersion/grim) and [wl-clipboard](https://github.com/bugaevc/wl-clipboard) (included in the Nix package).
+	- `capture(region)` - Only a rectangle you draw with the mouse, anywhere on the screen. `Escape` cancels.
+	- `capture(1, full, save)` - Only the contents of cell 1, even if something covers it. An active filter is included. The second argument is `full` or `region`, the third is `clipboard`, or `save` for a file in `$HOME` named `<application>-<date>-<random id>.png`.
 10. `recover` - Bring back the window that `launch` replaced. Repeating it goes through all of them in order.
 11. `zoom(1.25)` - Scale the contents of this window only, from `0.5` to `3.0`, as if its display had that scale. The window keeps its size, unless the application does not allow it. `zoom(1)` is the normal size. X11 applications get blurry, and their menus are not scaled.
 12. `exit` - Close the window. `exit(2)` closes cell 2.
 
 A running command is stopped with `Escape`. Output is limited to 1 MiB. Inside `pipe` and `launch`, `"command"` is the same as `!(command)`.
+
+### Commands From a Terminal
+`hud-msg cell` runs a command as if it was entered in the prompt of the focused window, whether or not the prompts are visible. It waits for the end, prints the resulting text, and fails with the error message if there is one. Without a focused window, a new prompt is opened.
+```
+hud-msg cell 'read(2, region)' > text.txt
+```
+This also works for key bindings:
+```
+bind=NONE,Print,spawn,hud-msg cell capture
+bind=SHIFT,Print,spawn,hud-msg cell capture(region)
+```
 
 ### Launching Inside a Cell
 - From a prompt without a window, the new window grows out of the prompt and takes over its number.

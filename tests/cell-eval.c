@@ -23,6 +23,8 @@ static void show(const CellNode *n, char *out) {
 				   n->part == CELL_REGION	   ? ":region"
 				   : n->part == CELL_SELECTION ? ":selection"
 											   : "");
+	if (n->clipboard)
+		out += sprintf(out, ":clipboard");
 	if (n->cell)
 		out += sprintf(out, "#%ld", n->cell);
 	if (n->text)
@@ -107,7 +109,24 @@ int main(void) {
 	tree("zoom(3.0)", "zoom<3>");
 	tree("exit", "exit");
 	tree("exit(2)", "exit#2");
-	tree("capture", "capture");
+	tree("capture", "capture:clipboard");
+	tree("capture( region )", "capture:region:clipboard");
+	tree("capture(1, full, save)", "capture#1");
+	tree("capture( 2,region ,save )", "capture:region#2");
+	tree("capture(1, full, clipboard)", "capture:clipboard#1");
+	tree("capture(3, region, clipboard)", "capture:region:clipboard#3");
+	bad_command("capture()");
+	bad_command("capture(full)");
+	bad_command("capture(region, save)");
+	bad_command("capture(1)");
+	bad_command("capture(1, full)");
+	bad_command("capture(full, save)");
+	bad_command("capture(0, full, save)");
+	bad_command("capture(1, selection, save)");
+	bad_command("capture(1, full, file)");
+	bad_command("capture(1, full, save");
+	bad_command("capture(1, full, save, save)");
+	bad_command("type(1, capture(1, full, save))");
 	tree("recover", "recover");
 	tree("launch(\"firefox --private-window\")",
 		 "launch[text'firefox --private-window']");
@@ -198,6 +217,10 @@ int main(void) {
 	assert(completes("  re", "re", "!(", false));
 	assert(completes("filter(in", "in", "monochrome)", false));
 	assert(completes("read(sel", "sel", "region)", false));
+	assert(completes("capture(", "", "region)", false));
+	assert(completes("capture(1, ", "", "full, ", false));
+	assert(completes("capture(1, full, cl", "cl", "save)", false));
+	assert(completes("capture(1, full, save)", "", NULL, false));
 	assert(completes("pipe(re", "re", "read", false));
 	assert(completes("pipe(read, ", "", "!(", false));
 	assert(completes("pipe(read, \"fig", "fig", NULL, true));

@@ -1,9 +1,17 @@
 /* Work done by other programs: text recognition, shell pipelines, saving
- * screenshots and handing over their selection. The output is collected without
+ * or copying screenshots and handing over their selection. The output is collected without
  * blocking the compositor. A cell has at most one job. */
 
 #ifndef TESSERACT
 #define TESSERACT "tesseract"
+#endif
+
+#ifndef WL_COPY
+#define WL_COPY "wl-copy"
+#endif
+
+#ifndef GRIM
+#define GRIM "grim"
 #endif
 
 #define CELL_OCR_MAX_PIXELS 9000000.0
@@ -16,6 +24,7 @@ enum CellStage {
 	CELL_STAGE_SELECTION,
 	CELL_STAGE_PASTE,		/* clipboard for the prompt */
 	CELL_STAGE_PASTE_TERM, /* and for the terminal */
+	CELL_STAGE_SCREEN,	   /* picture of the screen for the clipboard */
 };
 
 struct CellJob {
@@ -273,8 +282,12 @@ static void cell_job_finish(CellJob *job) {
 			cell_fail(cell, err ? err : "no output");
 	} else {
 		cell_stop(cell);
-		cell_say(cell, strncmp(text, "saved", 5) != 0,
-				 *text ? text : "could not save the screenshot");
+		bool ok = g_str_has_prefix(text, "saved") ||
+				  g_str_has_prefix(text, "copied");
+		cell_say(cell, !ok,
+				 *text ? g_strchomp(text)
+				 : err ? err
+					   : "could not save the screenshot");
 	}
 	g_free(text);
 	g_free(err);
@@ -459,8 +472,62 @@ static void cell_paste(Cell *cell, bool term) {
 		wlr_data_source_send(sel, mime, fd); /* closes it */
 }
 
-/* ~/<application>-<date>-<32 random symbols>.png */
-static void cell_capture(Cell *cell) {
+/* The part of img inside region, or NULL. Frees img. */
+static cairo_surface_t *cell_crop(cairo_surface_t *img, double scale,
+								  const struct wlr_box *region) {
+	struct wlr_box all = {0, 0, cairo_image_surface_get_width(img),
+						  cairo_image_surface_get_height(img)};
+	struct wlr_box b = {(int32_t)round(region->x * scale),
+						(int32_t)round(region->y * scale),
+						(int32_t)round(region->width * scale),
+						(int32_t)round(region->height * scale)};
+	cairo_surface_t *part = NULL;
+	if (wlr_box_intersection(&b, &b, &all)) {
+		part = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, b.width,
+										  b.height);
+		cairo_t *cr = cairo_create(part);
+		cairo_set_source_surface(cr, img, -b.x, -b.y);
+		cairo_paint(cr);
+		cairo_destroy(cr);
+	}
+	cairo_surface_destroy(img);
+	return part;
+}
+
+static cairo_status_t cell_write_png(void *fd, const unsigned char *data,
+									 unsigned int left) {
+	while (left) {
+		ssize_t n = write(*(int32_t *)fd, data, left);
+		if (n <= 0)
+			return CAIRO_STATUS_WRITE_ERROR;
+		data += n;
+		left -= n;
+	}
+	return CAIRO_STATUS_SUCCESS;
+}
+
+/* In the job's process: hands the picture to wl-copy. */
+static void cell_copy_image(cairo_surface_t *img) {
+	int32_t fd = cell_memory_file();
+	cairo_status_t status =
+		cairo_surface_write_to_png_stream(img, cell_write_png, &fd);
+	if (status != CAIRO_STATUS_SUCCESS) {
+		dprintf(STDOUT_FILENO, "%s", cairo_status_to_string(status));
+		return;
+	}
+	lseek(fd, 0, SEEK_SET);
+	dup2(fd, STDIN_FILENO);
+	close(fd);
+	/* wl-copy stays in the background and must not keep the output open */
+	execlp("sh", "sh", "-c",
+		   "\"$0\" --type image/png >/dev/null && echo copied to the clipboard",
+		   WL_COPY, (char *)NULL);
+}
+
+/* A picture of source, or of a region of it, for a command run in cell. Goes to
+ * the clipboard or ~/<application>-<date>-<32 random symbols>.png */
+static void cell_capture(Cell *cell, Cell *source,
+						 const struct wlr_box *region, bool clipboard) {
 	static const char symbols[] =
 		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 	uint8_t rnd[32];
@@ -473,22 +540,28 @@ static void cell_capture(Cell *cell) {
 		cell_fail(cell, "$HOME is not set");
 		return;
 	}
-	cairo_surface_t *img = cell_image(cell, &scale);
+	cairo_surface_t *img = cell_image(source, &scale);
+	if (img && region)
+		img = cell_crop(img, scale, region);
 	if (!img) {
 		cell_fail(cell, "could not capture this window");
 		return;
 	}
-	if (cell->client) /* a block's picture is filtered already */
-		cell_filter_image(img, cell->filter);
+	if (source->client) /* a block's picture is filtered already */
+		cell_filter_image(img, source->filter);
 
 	for (size_t i = 0; i < sizeof(rnd); i++)
 		id[i] = symbols[rnd[i] % (sizeof(symbols) - 1)];
 	strftime(date, sizeof(date), "%Y-%m-%d", localtime(&now));
-	g_strlcpy(app, cell->name, sizeof(app));
+	g_strlcpy(app, source->name, sizeof(app));
 	g_strdelimit(app, "/ ", '_');
 	snprintf(path, sizeof(path), "%s/%s-%s-%s.png", home, app, date, id);
 
 	if (cell_job_fork(cell, CELL_STAGE_SAVE, -1) == 0) {
+		if (clipboard) {
+			cell_copy_image(img);
+			_exit(127);
+		}
 		cairo_status_t status = cairo_surface_write_to_png(img, path);
 		if (status == CAIRO_STATUS_SUCCESS)
 			dprintf(STDOUT_FILENO, "saved ~/%s", strrchr(path, '/') + 1);
@@ -497,4 +570,30 @@ static void cell_capture(Cell *cell) {
 		_exit(0);
 	}
 	cairo_surface_destroy(img);
+}
+
+/* Copies a picture of the screen, or of a region of it. An outside program is
+ * used so that hidden windows stay hidden, see capture-shield.h. */
+static void cell_capture_screen(Cell *cell, const struct wlr_box *region) {
+	char area[64] = "";
+	int32_t img = cell_memory_file();
+
+	if (region)
+		snprintf(area, sizeof(area), "%d,%d %dx%d", region->x, region->y,
+				 region->width, region->height);
+	if (img < 0) {
+		cell_fail(cell, "out of memory");
+		return;
+	}
+	cell->result[0] = '\0'; /* no status message in the picture */
+	cell_changed(cell);
+	if (cell_job_fork(cell, CELL_STAGE_SCREEN, img) != 0)
+		return;
+	/* the picture is kept in stdin, a file in memory */
+	execlp("sh", "sh", "-c",
+		   "\"$0\" ${2:+-g \"$2\"} - >&0 && "
+		   "\"$1\" --type image/png </proc/self/fd/0 >/dev/null && "
+		   "echo copied to the clipboard",
+		   GRIM, WL_COPY, area, (char *)NULL);
+	_exit(127);
 }

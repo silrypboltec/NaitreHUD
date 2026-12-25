@@ -20,6 +20,8 @@
   ninja,
   scenefx,
   tesseract,
+  grim,
+  wl-clipboard,
   wlroots_0_19,
   libGL,
   enableXWayland ? true,
@@ -38,6 +40,8 @@ stdenv.mkDerivation {
     (lib.mesonEnable "xwayland" enableXWayland)
     (lib.mesonBool "asan" debug)
     (lib.mesonOption "tesseract" (lib.getExe (tesseract.override {enableLanguages = ["eng"];})))
+    (lib.mesonOption "grim" (lib.getExe grim))
+    (lib.mesonOption "wl-copy" (lib.getExe' wl-clipboard "wl-copy"))
   ];
 
   nativeBuildInputs = [

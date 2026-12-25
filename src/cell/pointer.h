@@ -29,7 +29,7 @@ static struct {
 
 static struct {
 	Cell *cell;	  /* that waits for it, NULL when not selecting */
-	Cell *source; /* to select in */
+	Cell *source; /* to select in, NULL for the whole screen */
 	bool dragging;
 	double x, y; /* where the drag began */
 	struct wlr_box box;
@@ -57,15 +57,14 @@ static int32_t cell_write_text(int32_t fd, uint32_t mask, void *data) {
 	return 0;
 }
 
-static void cell_source_send(struct wlr_data_source *base, const char *mime,
-							 int32_t fd) {
-	CellSource *s = wl_container_of(base, s, base);
+/* Writes text to fd in the background, then closes it. */
+static void cell_write(int32_t fd, const char *text) {
 	CellWrite *w = ecalloc(1, sizeof(*w));
 
 	/* the receiver may read slowly: never block the compositor on it */
 	fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
 	w->fd = fd;
-	w->text = strdup(s->text);
+	w->text = strdup(text);
 	w->source = wl_event_loop_add_fd(event_loop, fd, WL_EVENT_WRITABLE,
 									 cell_write_text, w);
 	if (!w->source) {
@@ -73,6 +72,12 @@ static void cell_source_send(struct wlr_data_source *base, const char *mime,
 		free(w->text);
 		free(w);
 	}
+}
+
+static void cell_source_send(struct wlr_data_source *base, const char *mime,
+							 int32_t fd) {
+	CellSource *s = wl_container_of(base, s, base);
+	cell_write(fd, s->text);
 }
 
 static void cell_source_destroy(struct wlr_data_source *base) {
@@ -209,11 +214,20 @@ static void cell_select_show(struct wlr_box b) {
 	}
 }
 
+static struct wlr_box cell_select_area(Cell *source) {
+	return source ? cell_screen_box(source) : sgeom;
+}
+
+/* In the whole screen when source is NULL. */
 static void cell_select_start(Cell *cell, Cell *source) {
 	float fill[4], edge[4];
 	int32_t x, y;
 
-	if (cell_select.cell ||
+	if (cell_select.cell) {
+		cell_fail(cell, "a region is being selected already");
+		return;
+	}
+	if (source &&
 		!wlr_scene_node_coords(source->client ? &source->client->scene->node
 											  : &source->tree->node,
 							   &x, &y)) {
@@ -233,7 +247,7 @@ static void cell_select_start(Cell *cell, Cell *source) {
 	for (size_t i = 0; i < LENGTH(cell_select.rects); i++)
 		cell_select.rects[i] =
 			wlr_scene_rect_create(cell_select.tree, 0, 0, i ? edge : fill);
-	cell_select_show(cell_screen_box(source));
+	cell_select_show(cell_select_area(source));
 	wlr_seat_pointer_notify_clear_focus(seat);
 	wlr_cursor_set_xcursor(cursor, cursor_mgr, "crosshair");
 	cell_say(cell, false, "select a region (Escape cancels)");
@@ -253,7 +267,7 @@ static void cell_select_cancel(void) {
 }
 
 static void cell_select_motion(void) {
-	struct wlr_box in = cell_screen_box(cell_select.source), b;
+	struct wlr_box in = cell_select_area(cell_select.source), b;
 	if (!cell_select.dragging)
 		return;
 	b.x = (int32_t)MIN(cursor->x, cell_select.x);
@@ -268,19 +282,28 @@ static void cell_select_motion(void) {
 
 static void cell_select_finish(void) {
 	Cell *cell = cell_select.cell, *source = cell_select.source;
-	struct wlr_box in = cell_screen_box(source), b = cell_select.box;
-	double z = cell_zoom(source);
+	struct wlr_box in = cell_select_area(source), b = cell_select.box;
 
 	if (b.width < 5 || b.height < 5) {
 		cell_select_cancel();
 		return;
 	}
+	if (!source) {
+		cell_select_stop();
+		cell_capture_screen(cell, &b);
+		return;
+	}
+	double z = cell_zoom(source);
 	struct wlr_box region = {(int32_t)((b.x - in.x) / z),
 							 (int32_t)((b.y - in.y) / z),
 							 (int32_t)ceil(b.width / z),
 							 (int32_t)ceil(b.height / z)};
 	cell_select_stop();
-	cell_ocr(cell, source, &region);
+	CellNode *n = cell_next(cell->program); /* what the region is for */
+	if (n->kind == CELL_CAPTURE)
+		cell_capture(cell, source, &region, n->clipboard);
+	else
+		cell_ocr(cell, source, &region);
 }
 
 /* ---- events ---- */

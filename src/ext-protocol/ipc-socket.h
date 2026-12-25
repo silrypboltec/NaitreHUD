@@ -11,7 +11,11 @@
  *   dispatch <name>[,arg1,...,arg5]          run a bind function, reply
  *                                            {"success":bool}, close
  *
- * Replies are newline-terminated JSON.
+ *   cell <command>                           run a cell command in the focused
+ *                                            cell, reply when it ends, close
+ *
+ * Replies are newline-terminated JSON, except for cell: a line with "ok" or
+ * "error", then the text as it is.
  */
 #include <fcntl.h>
 #include <sys/socket.h>
@@ -19,7 +23,7 @@
 
 #define IPC_MAX_LINE 4096
 
-enum { IPC_WATCH_NONE, IPC_WATCH_MONITORS, IPC_WATCH_CLIENTS };
+enum { IPC_WATCH_NONE, IPC_WATCH_MONITORS, IPC_WATCH_CLIENTS, IPC_WAIT_CELL };
 
 typedef struct {
 	struct wl_list link;
@@ -226,7 +230,11 @@ static char *ipc_layouts_json(void) {
 
 /* ---- connections ---- */
 
+static void cell_asker_gone(IpcConn *conn);
+static const char *cell_run_for(IpcConn *conn, const char *command);
+
 static void ipc_conn_close(IpcConn *conn) {
+	cell_asker_gone(conn);
 	wl_event_source_remove(conn->source);
 	wl_list_remove(&conn->link);
 	close(conn->fd);
@@ -288,6 +296,16 @@ static void ipc_handle_line(IpcConn *conn, char *line) {
 	while (*line == ' ')
 		line++;
 
+	if (!strncmp(line, "cell ", 5)) {
+		conn->watch = IPC_WAIT_CELL;
+		const char *err = cell_run_for(conn, line + 5);
+		if (err) {
+			ipc_send_line(conn, "error");
+			ipc_send_line(conn, err);
+			ipc_conn_close(conn);
+		}
+		return;
+	}
 	if (!strncmp(line, "dispatch ", 9)) {
 		ok = ipc_dispatch(line + 9);
 		reply = strdup(ok ? "{\"success\":true}"
@@ -343,9 +361,9 @@ static int32_t ipc_conn_readable(int32_t fd, uint32_t mask, void *data) {
 	*nl = '\0';
 	if (nl > conn->buf && nl[-1] == '\r')
 		nl[-1] = '\0';
-	if (conn->watch == IPC_WATCH_NONE)
-		ipc_handle_line(conn, conn->buf);
 	conn->len = 0;
+	if (conn->watch == IPC_WATCH_NONE)
+		ipc_handle_line(conn, conn->buf); /* may free conn */
 	return 0;
 }
 

@@ -97,6 +97,7 @@ struct Cell {
 	CellNode *program; /* running command, see run.h */
 	CellJob *job;	   /* the part of it being waited for */
 	char *piped;	   /* stdin: what a linked cell sent last */
+	IpcConn *asker;	   /* waits for the end of the command, or NULL */
 	uint32_t to;	   /* cell the output is linked to, or 0 */
 	struct wlr_scene_tree *line; /* drawing of the link, see link.h */
 	struct wlr_buffer *dash;
@@ -124,7 +125,7 @@ struct Cell {
 	cairo_surface_t *image;
 	CellLaunch *term; /* interactive program shown in it, see launch.h */
 	bool fit;		  /* move it onto the screen once its size is known */
-	bool temporary;	  /* made for the program, and closed with it */
+	bool temporary;	  /* made for one program or command, closed with it */
 };
 
 /* Of a line of text in a cell. */
@@ -144,6 +145,7 @@ static void cell_center_block(Cell *b);
 static bool cell_is_selecting(Cell *cell);
 static void cell_pointer_forget(Cell *cell);
 static void cell_filter_clear(Cell *cell);
+static void cell_answer(Cell *cell, bool failed, const char *text);
 
 static bool cell_has_number(Client *c) {
 	return c->mon && !c->iskilling && !c->swallowing &&
@@ -253,6 +255,7 @@ static void cell_free(Cell *cell) {
 	if (!cell)
 		return;
 	cell_stop(cell);
+	cell_answer(cell, true, "the cell was closed");
 	cell_pointer_forget(cell);
 	cell_unlink(cell);
 	cell_filter_clear(cell);
@@ -283,6 +286,8 @@ static void cell_say(Cell *cell, bool failed, const char *msg) {
 	snprintf(cell->result, sizeof(cell->result), "%s", msg);
 	cell->failed = failed;
 	cell_changed(cell);
+	if (!cell->program)
+		cell_answer(cell, failed, msg);
 }
 
 static void cell_fail(Cell *cell, const char *msg) {

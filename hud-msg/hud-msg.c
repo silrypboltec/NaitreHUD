@@ -3,6 +3,7 @@
 #include "dynarr.h"
 #include <ctype.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <stdio.h>
@@ -521,7 +522,9 @@ static void usage(void) {
           "Example options are:\n"
           "  \t%s get <all-clients, ...>\n"
           "  \t%s dispatch <togglefloating, ...>\n"
-          "  \t%s watch <clients, ...>\n\n"
+          "  \t%s watch <clients, ...>\n"
+          "  \t%s cell 'read(2, region)'\n"
+          "                  Run a cell command in the focused cell, print its result\n\n"
           "Set options:\n"
           "  -t TAGSET       Set the tag set\n"
           "  -l LAYOUT       Set the layout\n"
@@ -534,11 +537,33 @@ static void usage(void) {
           "  -o [OUTPUT]     Specify an output name\n\n"
           "Options that take values require an argument in set mode. See the\n"
           "dwl IPC documentation for details on available state fields and commands.\n",
-      argv0, argv0, argv0, argv0, argv0);
+      argv0, argv0, argv0, argv0, argv0, argv0);
   exit(2);
 }
 
-/* `hud-msg get|watch|dispatch ...`: talk to the compositor's JSON socket
+/* Prints what a cell command gave, errors to stderr. */
+static int32_t cell_reply(int32_t fd) {
+	FILE *in = fdopen(fd, "r");
+	char status[16], buf[4096];
+	size_t n;
+	char last = '\n';
+
+	if (!in || !fgets(status, sizeof(status), in)) {
+		fprintf(stderr, "%s: no reply\n", argv0);
+		return 1;
+	}
+	bool ok = !strcmp(status, "ok\n");
+	FILE *out = ok ? stdout : stderr;
+	while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+		fwrite(buf, 1, n, out);
+		last = buf[n - 1];
+	}
+	if (last != '\n')
+		fputc('\n', out);
+	return !ok;
+}
+
+/* `hud-msg get|watch|dispatch|cell ...`: talk to the compositor's JSON socket
  * (Mango-compatible; this is what `mmsg get all-clients` etc. map to). */
 static int32_t socket_mode(int32_t argc, char *argv[]) {
 	struct sockaddr_un addr = {.sun_family = AF_UNIX};
@@ -565,6 +590,13 @@ static int32_t socket_mode(int32_t argc, char *argv[]) {
 				 i > 1 ? " " : "", argv[i]);
 	snprintf(line + strlen(line), sizeof(line) - strlen(line), "\n");
 
+	/* the request is one line */
+	if (!strchr(line, '\n') || strchr(line, '\n')[1]) {
+		fprintf(stderr, "%s: the command is too long or has several lines\n",
+				argv0);
+		return 1;
+	}
+
 	strcpy(addr.sun_path, path);
 	fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (fd < 0 || connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
@@ -575,6 +607,8 @@ static int32_t socket_mode(int32_t argc, char *argv[]) {
 		perror("write");
 		return 1;
 	}
+	if (!strcmp(argv[1], "cell"))
+		return cell_reply(fd);
 	while ((n = read(fd, buf, sizeof(buf))) > 0) {
 		fwrite(buf, 1, n, stdout);
 		fflush(stdout);
@@ -585,7 +619,7 @@ static int32_t socket_mode(int32_t argc, char *argv[]) {
 int32_t main(int32_t argc, char *argv[]) {
 	argv0 = argv[0];
 	if (argc > 2 && (!strcmp(argv[1], "get") || !strcmp(argv[1], "watch") ||
-					 !strcmp(argv[1], "dispatch")))
+					 !strcmp(argv[1], "dispatch") || !strcmp(argv[1], "cell")))
 		return socket_mode(argc, argv);
 	ARGBEGIN {
 	case 'q':

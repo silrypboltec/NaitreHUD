@@ -124,6 +124,7 @@ static void cell_run_exit(Cell *cell, long number) {
 		cell->result[0] = '\0';
 		cell->caret = 0;
 		cell_changed(cell);
+		cell_answer(cell, false, "closed");
 	} else {
 		cell_say(cell, false, "closed");
 	}
@@ -178,6 +179,18 @@ static void cell_run_read(Cell *cell, CellNode *n) {
 		n->value = strdup(source->content.text);
 	else
 		cell_fail(cell, "there is no text in this cell");
+}
+
+static void cell_run_capture(Cell *cell, CellNode *n) {
+	Cell *source = NULL;
+	if (n->cell && !(source = cell_named(cell, n->cell)))
+		return; /* n is gone */
+	if (n->part == CELL_REGION)
+		cell_select_start(cell, source);
+	else if (!source)
+		cell_capture_screen(cell, NULL);
+	else
+		cell_capture(cell, source, NULL, n->clipboard);
 }
 
 /* Works on a node whose kids are done. When it has no value afterwards, the
@@ -247,7 +260,7 @@ static void cell_run_node(Cell *cell, CellNode *n) {
 		}
 		break;
 	case CELL_CAPTURE:
-		cell_capture(cell);
+		cell_run_capture(cell, n);
 		break;
 	case CELL_RECOVER:
 		if (cell_recover(cell)) {
@@ -285,6 +298,7 @@ static void cell_output(Cell *cell, enum CellKind kind, const char *text) {
 		if (cell->client)
 			wlr_scene_node_raise_to_top(&cell->client->scene->node);
 		snprintf(msg, sizeof(msg), "%ld characters", g_utf8_strlen(text, -1));
+		cell_answer(cell, false, text);
 	}
 	cell_say(cell, false, msg);
 }
@@ -304,6 +318,8 @@ static void cell_step(Cell *cell) {
 	cell->program = NULL;
 	if (n->kind < CELL_SEND)
 		cell_output(cell, n->kind, n->value);
+	else
+		cell_answer(cell, false, cell->result);
 	cell_node_free(n);
 }
 
@@ -327,4 +343,80 @@ static void cell_run(Cell *cell) {
 		cell_step(cell);
 	else
 		cell_say(cell, true, err);
+}
+
+/* ---- commands from hud-msg ---- */
+
+static void cell_free_finished(void *data) {
+	Cell *cell, *tmp;
+	wl_list_for_each_safe(cell, tmp, &cells, link) {
+		if (cell->temporary && !cell->client && !cell->term && !cell->program)
+			cell_free(cell);
+	}
+}
+
+/* A command has ended: tells whoever sent it through the socket. */
+static void cell_answer(Cell *cell, bool failed, const char *text) {
+	IpcConn *conn = cell->asker;
+	if (cell->temporary && !cell->client && !cell->term)
+		wl_event_loop_add_idle(event_loop, cell_free_finished, NULL);
+	if (!conn)
+		return;
+	cell->asker = NULL;
+	int32_t fd = fcntl(conn->fd, F_DUPFD_CLOEXEC, 3);
+	ipc_conn_close(conn);
+	if (fd < 0)
+		return;
+	char *reply = g_strconcat(failed ? "error\n" : "ok\n", text, NULL);
+	cell_write(fd, reply);
+	g_free(reply);
+}
+
+static void cell_asker_gone(IpcConn *conn) {
+	Cell *cell;
+	wl_list_for_each(cell, &cells, link) {
+		if (cell->asker == conn)
+			cell->asker = NULL;
+	}
+}
+
+/* The focused cell. Without one, a new prompt; screenshots use an invisible
+ * one, so that it is not in the picture. */
+static Cell *cell_for_command(const char *command) {
+	Client *c = selmon->sel;
+	if (cell_block_focus && cell_block_focus->tree->node.enabled)
+		return cell_block_focus;
+	if (c && cell_has_number(c))
+		return cell_get(c);
+	if (!g_str_has_prefix(command, "capture")) {
+		new_cell_prompt(NULL);
+		return cell_block_focus;
+	}
+	Cell *cell = cell_create(layers[LyrTop], ++ipc_next_client_id);
+	g_strlcpy(cell->name, "cell", sizeof(cell->name));
+	cell->content.text = strdup("");
+	cell->temporary = true;
+	cell->mon = selmon;
+	return cell;
+}
+
+/* Runs a command as if it was entered in the focused cell. Returns an error, or
+ * NULL when conn is answered and closed by cell_answer, maybe already. */
+static const char *cell_run_for(IpcConn *conn, const char *command) {
+	command += strspn(command, " \t");
+	if (!*command)
+		return "no command given";
+	if (strlen(command) >= CELL_INPUT_MAX)
+		return "the command is too long";
+	if (locked || !selmon)
+		return "the screen is locked or off";
+	Cell *cell = cell_for_command(command);
+	if (cell->program)
+		return "the focused cell is still running a command";
+	g_strlcpy(cell->input, command, sizeof(cell->input));
+	cell->result[0] = '\0';
+	cell->list_all = false;
+	cell->asker = conn;
+	cell_run(cell);
+	return NULL;
 }

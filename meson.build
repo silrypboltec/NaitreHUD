@@ -79,6 +79,8 @@ c_args = [
   '-DVERSION="@0@"'.format(version_with_hash),
   '-DSYSCONFDIR="@0@"'.format('/etc'),
   '-DTESSERACT="@0@"'.format(get_option('tesseract')),
+  '-DGRIM="@0@"'.format(get_option('grim')),
+  '-DWL_COPY="@0@"'.format(get_option('wl-copy')),
 ]
 
 # 仅在 debug 选项启用时添加调试参数

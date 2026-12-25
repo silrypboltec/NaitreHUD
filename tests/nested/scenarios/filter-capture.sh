@@ -6,7 +6,7 @@ input a:t s:300
 for f in monochrome invert red; do cmd "filter($f)"; shot $f; done
 cmd "filter(red)"; shot off
 cmd "filter(pink)"; shot unknown
-cmd capture; sleep .7
+cmd 'capture(2, full, save)'; sleep .7
 check "saved a screenshot" "$(ls "$HOME" | grep -c '^foot-.*\.png$')" 1
 cmd "filter(green)"; cmd exit; sleep .5
 finish

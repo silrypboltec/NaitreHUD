@@ -122,9 +122,10 @@ enum CellPart { CELL_ALL, CELL_REGION, CELL_SELECTION };
 typedef struct CellNode CellNode;
 struct CellNode {
 	enum CellKind kind;
-	enum CellPart part; /* of what is read */
+	enum CellPart part; /* of what is read or captured */
+	bool clipboard;		/* captured into it, not to a file */
 	bool piece;			/* literal part of a calculation */
-	long cell;			/* 0 for the one the command runs in */
+	long cell;			/* 0: the one it runs in; for capture, the screen */
 	double scale;		/* of zoom */
 	char *text;			/* shell command or filter name */
 	char *value;		/* the result, NULL until there is one */
@@ -401,6 +402,45 @@ static CellNode *cell_parse_read(CellParser *s) {
 	return n;
 }
 
+static CellNode *cell_parse_capture(CellParser *s) {
+	static const char usage[] =
+		"usage: capture, capture(region) or "
+		"capture(<cell>, full or region, save or clipboard)";
+	CellNode *n = cell_node(CELL_CAPTURE);
+
+	n->clipboard = true;
+	if (!cell_accept(s, '('))
+		return n;
+	cell_skip_space(&s->p);
+	size_t len = cell_word(s->p);
+	if (cell_is_word(s->p, len, "region")) {
+		n->part = CELL_REGION;
+		s->p += len;
+		cell_expect(s, ')', usage);
+		return n;
+	}
+	if (!cell_accept_number(s, &n->cell))
+		cell_error(s, usage);
+	cell_expect(s, ',', usage);
+	cell_skip_space(&s->p);
+	len = cell_word(s->p);
+	if (cell_is_word(s->p, len, "region"))
+		n->part = CELL_REGION;
+	else if (!cell_is_word(s->p, len, "full"))
+		cell_error(s, usage);
+	s->p += len;
+	cell_expect(s, ',', usage);
+	cell_skip_space(&s->p);
+	len = cell_word(s->p);
+	if (cell_is_word(s->p, len, "save"))
+		n->clipboard = false;
+	else if (!cell_is_word(s->p, len, "clipboard"))
+		cell_error(s, usage);
+	s->p += len;
+	cell_expect(s, ')', usage);
+	return n;
+}
+
 /* Numbers and operators are kept as they are, anything else is a command
  * whose text takes its place. */
 static CellNode *cell_parse_calc(CellParser *s) {
@@ -464,7 +504,7 @@ static CellNode *cell_parse_command(CellParser *s) {
 	if (cell_is_word(word, len, "stdin"))
 		return cell_node(CELL_STDIN);
 	if (cell_is_word(word, len, "capture"))
-		return cell_node(CELL_CAPTURE);
+		return cell_parse_capture(s);
 	if (cell_is_word(word, len, "recover"))
 		return cell_node(CELL_RECOVER);
 	if (cell_is_word(word, len, "exit")) {
@@ -583,7 +623,8 @@ typedef struct {
 static const CellHint cell_commands[] = {
 	{"!(", "run a shell command"},
 	{"calc(", "calculate"},
-	{"capture", "save a screenshot to $HOME"},
+	{"capture", "copy a picture of the whole screen"},
+	{"capture(", "a region or a cell, to the clipboard or a file"},
 	{"exit", "close this cell"},
 	{"exit(", "close another cell"},
 	{"filter(", "toggle a color filter"},
@@ -611,6 +652,20 @@ static const CellHint cell_texts[] = {
 static const CellHint cell_parts[] = {
 	{"region)", "draw a rectangle"},
 	{"selection)", "what is selected in the window"},
+	{0},
+};
+static const CellHint cell_screen_parts[] = {
+	{"region)", "draw a rectangle on the screen"},
+	{0},
+};
+static const CellHint cell_areas[] = {
+	{"full, ", "everything in the window"},
+	{"region, ", "draw a rectangle"},
+	{0},
+};
+static const CellHint cell_targets[] = {
+	{"save)", "a file in $HOME"},
+	{"clipboard)", "copy the picture"},
 	{0},
 };
 static const CellHint cell_stages[] = {
@@ -688,6 +743,11 @@ static const CellHint *cell_complete(const char *in, size_t *start,
 		return cell_filters;
 	if (cell_is_word(f->name, f->len, "read"))
 		return cell_parts;
+	if (cell_is_word(f->name, f->len, "capture"))
+		return f->arg == 1	 ? cell_areas
+			   : f->arg == 2 ? cell_targets
+			   : f->arg == 0 ? cell_screen_parts
+							 : NULL;
 	if (cell_is_word(f->name, f->len, "pipe"))
 		return f->arg ? cell_stages : cell_texts;
 	if (cell_is_word(f->name, f->len, "launch"))

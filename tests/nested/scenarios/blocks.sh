@@ -8,7 +8,7 @@ input move 100 500 move 101 500 wheel wheel s:200; shot scrolled
 cmd 'pipe(3, !(tail -2), 1)'; sleep .4
 cmd 'type(1, "\n")'; sleep .3
 check "a block as input" "$(tr '\n' '|' <"$TMP/drop")" "39|40|"
-cmd 'filter(red)'; cmd capture; sleep .5
+cmd 'filter(red)'; cmd 'capture(3, full, save)'; sleep .5
 check "saved a picture of it" "$(ls "$HOME" | grep -c '\.png$')" 1
 input a:t s:200; shot stays-without-prompts
 input a:t s:200; cmd exit; shot closed
