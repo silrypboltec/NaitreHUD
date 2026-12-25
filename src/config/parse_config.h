@@ -131,6 +131,7 @@ KeyBinding default_key_bindings[] = {CHVT(1), CHVT(2),	CHVT(3),  CHVT(4),
 typedef struct {
 	uint32_t mod;
 	uint32_t button;
+	uint32_t button2; /* held together with button, or 0 */
 	int32_t (*func)(const Arg *);
 	Arg arg;
 } MouseBinding;
@@ -1008,6 +1009,7 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
 		func = infinite_pan;
 	} else if (strcmp(func_name, "infinite_zoom") == 0) {
 		func = infinite_zoom;
+		(*arg).f = atof(arg_value);
 	} else if (strcmp(func_name, "infinite_zoom_reset") == 0) {
 		func = infinite_zoom_reset;
 	} else if (strcmp(func_name, "togglemaximizescreen") == 0) {
@@ -2147,7 +2149,18 @@ void parse_option(Config *config, char *key, char *value) {
 		trim_whitespace(arg_value5);
 
 		binding->mod = parse_mod(mod_str);
+		char *second = strchr(button_str, '+');
+		if (second) {
+			*second++ = '\0';
+			trim_whitespace(button_str);
+			trim_whitespace(second);
+			binding->button2 = parse_button(second);
+		}
 		binding->button = parse_button(button_str);
+		if (second && (!binding->button || !binding->button2)) {
+			fprintf(stderr, "Error: Unknown button in mousebind: %s\n", value);
+			return;
+		}
 		binding->arg.v = NULL;
 		binding->arg.v2 = NULL;
 		binding->arg.v3 = NULL;

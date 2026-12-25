@@ -350,6 +350,9 @@ int32_t moveresize(const Arg *arg) {
 		grabc->drag_to_tile = true;
 		setfloating(grabc, 1);
 	}
+	grab_geom = grabc->geom;
+	grab_warpx = cursor->x;
+	grab_warpy = cursor->y;
 
 	switch (cursor_mode = arg->ui) {
 	case CurMove:
@@ -383,6 +386,8 @@ int32_t moveresize(const Arg *arg) {
 		}
 		break;
 	}
+	grab_warpx = cursor->x - grab_warpx;
+	grab_warpy = cursor->y - grab_warpy;
 	return 0;
 }
 
@@ -487,9 +492,29 @@ int32_t infinimap(const Arg *arg) {
 	return 0;
 }
 
-/* Handled in axisnotify()/pinch_*(): the binding only selects modifiers. */
-int32_t infinite_pan(const Arg *arg) { return 0; }
-int32_t infinite_zoom(const Arg *arg) { return 0; }
+/* With axisbind these two only select modifiers for axisnotify()/pinch_*(). */
+
+/* Pans until a mouse button is released, so it does nothing from a key. */
+int32_t infinite_pan(const Arg *arg) {
+	if (cursor_mode != CurPressed || !selmon || !is_infinite_layout(selmon))
+		return 0;
+
+	/* the first of two buttons may have begun to drag a window: undo that */
+	if (grabc) {
+		grabc->float_geom = grab_geom;
+		resize(grabc, grab_geom, 0);
+		wlr_cursor_warp_closest(cursor, NULL, cursor->x - grab_warpx,
+								cursor->y - grab_warpy);
+	}
+	return infinite_move(arg);
+}
+
+/* arg->f: steps of 10%, negative to zoom out */
+int32_t infinite_zoom(const Arg *arg) {
+	if (selmon && is_infinite_layout(selmon))
+		infinite_zoom_to(selmon, infinite_zoom_of(selmon) * pow(1.1, arg->f));
+	return 0;
+}
 
 int32_t movewin(const Arg *arg) {
 	Client *c = NULL;

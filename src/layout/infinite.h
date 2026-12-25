@@ -125,6 +125,18 @@ void infinite_view_changed(Monitor *m) {
 	request_fresh_all_monitors();
 }
 
+/* Zooms to z; the canvas point under the cursor stays where it is. */
+void infinite_zoom_to(Monitor *m, double z) {
+	InfCam *cam = &m->pertag->inf_cam[m->pertag->curtag];
+	double old = infinite_zoom_of(m);
+
+	z = MIN(4.0, MAX(0.1, z));
+	cam->zoom = z;
+	cam->ox = cursor->x - (cursor->x - cam->ox) * z / old;
+	cam->oy = cursor->y - (cursor->y - cam->oy) * z / old;
+	infinite_view_changed(m);
+}
+
 /* Final render step: map the client's canvas box through the camera. Its
  * surfaces follow in client_apply_scale(). */
 void infinite_apply_view(Client *c) {

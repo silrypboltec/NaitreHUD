@@ -12,7 +12,7 @@ if [ -z "${NESTED_MESA:-}" ]; then
 	NESTED_MESA=$(nix build --inputs-from "$ROOT" nixpkgs#mesa --no-link --print-out-paths | tail -1)
 	export NESTED_MESA
 	exec nix shell --inputs-from "$ROOT" \
-		nixpkgs#{sway-unwrapped,foot,grim,xterm,figlet,ffmpeg-headless,wl-clipboard,fish,vim} \
+		nixpkgs#{sway-unwrapped,foot,grim,xterm,figlet,ffmpeg-headless,wl-clipboard,fish,vim,python3} \
 		-c "$HERE/run.sh" "$@"
 fi
 

@@ -780,6 +780,7 @@ static void infinite_view_changed(Monitor *m);
 static void infinite_to_world(Monitor *m, double sx, double sy, double *wx,
 							  double *wy);
 static double infinite_zoom_of(Monitor *m);
+static void infinite_zoom_to(Monitor *m, double z);
 static double client_view_scale(Client *c);
 static void client_apply_scale(Client *c);
 static bool client_on_canvas(Client *c);
@@ -870,6 +871,8 @@ static struct wl_list keyboard_shortcut_inhibitors;
 static uint32_t cursor_mode;
 static Client *grabc;
 static int32_t grabcx, grabcy;						   /* client-relative */
+static struct wlr_box grab_geom;	/* grabc before it was grabbed */
+static double grab_warpx, grab_warpy; /* how far grabbing moved the cursor */
 static int32_t drag_begin_cursorx, drag_begin_cursory; /* client-relative */
 static bool start_drag_window = false;
 static int32_t last_apply_drap_time = 0;
@@ -1735,17 +1738,26 @@ axisnotify(struct wl_listener *listener, void *data) {
 		cell_scroll(event))
 		return;
 
-	/* infinite_pan: continuous two-finger scroll pans the canvas */
+	/* infinite_zoom takes the wheel of a mouse, infinite_pan all the rest */
 	if (selmon && is_infinite_layout(selmon)) {
+		bool vertical = event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL;
+		bool pan = false, zoom = false;
 		for (ji = 0; ji < config.axis_bindings_count; ji++) {
 			a = &config.axis_bindings[ji];
-			if (a->func == infinite_pan && CLEANMASK(mods) == CLEANMASK(a->mod)) {
-				if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL)
-					apply_infinite_translation(selmon, 0, -event->delta, 0);
-				else
-					apply_infinite_translation(selmon, -event->delta, 0, 0);
-				return;
-			}
+			if (CLEANMASK(mods) != CLEANMASK(a->mod))
+				continue;
+			pan |= a->func == infinite_pan;
+			zoom |= a->func == infinite_zoom;
+		}
+		if (zoom && vertical && event->source == WL_POINTER_AXIS_SOURCE_WHEEL) {
+			/* 15 is one notch; high resolution wheels send fractions */
+			infinite_zoom(&(Arg){.f = -event->delta / 15});
+			return;
+		}
+		if (pan) {
+			apply_infinite_translation(selmon, vertical ? 0 : -event->delta,
+									   vertical ? -event->delta : 0, 0);
+			return;
 		}
 	}
 
@@ -1867,7 +1879,7 @@ void swipe_end(struct wl_listener *listener, void *data) {
 
 /* infinite_zoom: a pinch with the bound modifiers zooms the canvas */
 static Monitor *pinch_zoom_mon = NULL;
-static InfCam pinch_cam0;
+static double pinch_zoom0;
 
 static bool pinch_is_infinite_zoom(void) {
 	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
@@ -1888,8 +1900,7 @@ void pinch_begin(struct wl_listener *listener, void *data) {
 
 	if (pinch_is_infinite_zoom()) {
 		pinch_zoom_mon = selmon;
-		pinch_cam0 = selmon->pertag->inf_cam[selmon->pertag->curtag];
-		pinch_cam0.zoom = infinite_zoom_of(selmon);
+		pinch_zoom0 = infinite_zoom_of(selmon);
 		return;
 	}
 
@@ -1902,14 +1913,7 @@ void pinch_update(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_pinch_update_event *event = data;
 
 	if (pinch_zoom_mon) {
-		InfCam *cam =
-			&pinch_zoom_mon->pertag->inf_cam[pinch_zoom_mon->pertag->curtag];
-		double z = MIN(4.0, MAX(0.1, pinch_cam0.zoom * event->scale));
-		/* keep the canvas point under the cursor fixed */
-		cam->zoom = z;
-		cam->ox = cursor->x - (cursor->x - pinch_cam0.ox) * z / pinch_cam0.zoom;
-		cam->oy = cursor->y - (cursor->y - pinch_cam0.oy) * z / pinch_cam0.zoom;
-		infinite_view_changed(pinch_zoom_mon);
+		infinite_zoom_to(pinch_zoom_mon, pinch_zoom0 * event->scale);
 		return;
 	}
 
@@ -1996,6 +2000,25 @@ bool check_trackpad_disabled(struct wlr_pointer *pointer) {
 	return false;
 }
 
+/* Whether this button press, with the buttons already held, is the binding's. */
+static bool mousebind_pressed(const MouseBinding *m,
+							  struct wlr_pointer_button_event *event) {
+	/* elsewhere the button keeps its other uses */
+	if ((m->func == infinite_pan || m->func == infinite_zoom) &&
+		!is_infinite_layout(selmon))
+		return false;
+	if (!m->button2)
+		return event->button == m->button;
+	if (event->button != m->button && event->button != m->button2)
+		return false;
+
+	uint32_t other = event->button == m->button ? m->button2 : m->button;
+	for (size_t i = 0; i < event->pointer->button_count; i++)
+		if (event->pointer->buttons[i] == other)
+			return true;
+	return false;
+}
+
 void // 鼠标按键事件
 buttonpress(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_button_event *event = data;
@@ -2022,6 +2045,8 @@ buttonpress(struct wl_listener *listener, void *data) {
 
 	switch (event->state) {
 	case WL_POINTER_BUTTON_STATE_PRESSED:
+		if (cursor_mode != CurMove && cursor_mode != CurResize)
+			grabc = NULL; /* left over from an interrupted drag */
 		cursor_mode = CurPressed;
 		selmon = xytomon(cursor->x, cursor->y);
 		if (locked)
@@ -2057,20 +2082,20 @@ buttonpress(struct wl_listener *listener, void *data) {
 
 		mods = mods | hard_mods;
 
-		for (ji = 0; ji < config.mouse_bindings_count; ji++) {
-			if (config.mouse_bindings_count < 1)
-				break;
-			m = &config.mouse_bindings[ji];
-			if (CLEANMASK(mods) == CLEANMASK(m->mod) &&
-				event->button == m->button && m->func &&
-				(selmon->isoverview == 1 || m->button == BTN_MIDDLE) && c) {
-				m->func(&m->arg);
-				return;
-			} else if (CLEANMASK(mods) == CLEANMASK(m->mod) &&
-					   event->button == m->button && m->func &&
-					   CLEANMASK(m->mod) != 0) {
-				m->func(&m->arg);
-				return;
+		/* bindings of two buttons go before those of either one */
+		for (int32_t two = 1; two >= 0; two--) {
+			for (ji = 0; ji < config.mouse_bindings_count; ji++) {
+				m = &config.mouse_bindings[ji];
+				if ((m->button2 != 0) != two || !m->func ||
+					CLEANMASK(mods) != CLEANMASK(m->mod) ||
+					!mousebind_pressed(m, event))
+					continue;
+				if (CLEANMASK(m->mod) != 0 ||
+					((selmon->isoverview == 1 || m->button == BTN_MIDDLE) &&
+					 c)) {
+					m->func(&m->arg);
+					return;
+				}
 			}
 		}
 		if (cell_button(event, surface, mods))

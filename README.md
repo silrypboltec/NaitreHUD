@@ -152,6 +152,7 @@ And then configure the necessary keybinds:
 ```
 axisbind=Alt,UP,infinite_pan
 axisbind=Alt,UP,infinite_zoom
+mousebind=Alt,btn_left+btn_right,infinite_pan
 bind=Alt,c,infinite_center
 bind=Alt+Shift,c,infinite_call_window
 bind=Alt+Shift,z,infinite_zoom_reset
@@ -159,12 +160,18 @@ bind=Alt,m,infinimap
 ```
 
 ### Action Breakdown
-1. `infinite_pan` - (via `axisbind`) modifier + two-finger touchpad scroll pans the canvas. The direction field is ignored.
-2. `infinite_zoom` - (via `axisbind`) modifier + two-finger pinch zooms the canvas (0.1x to 4x) around the cursor. The direction field is ignored.
+1. `infinite_pan` - Pan the canvas.
+   - `axisbind`: modifier + two-finger touchpad scroll. The direction field is ignored. A mouse wheel pans too, unless `infinite_zoom` has the same modifier.
+   - `mousebind`: hold the button or buttons and move the mouse.
+2. `infinite_zoom` - Zoom the canvas (0.1x to 4x) around the cursor.
+   - `axisbind`: modifier + two-finger pinch, or modifier + mouse wheel. The direction field is ignored.
+   - `mousebind` or `bind`: zoom by the given number of 10% steps, e.g. `mousebind=Alt,btn_extra,infinite_zoom,+1` and `mousebind=Alt,btn_side,infinite_zoom,-1`.
 3. `infinite_center` - Move and center the users desktop view on the currently selected window.
 4. `infinite_call_window` - Move the focused window to the center of the current view. New windows on an infinite workspace also spawn at the view center.
 5. `infinite_zoom_reset` - Set the zoom back to 1x. The center of the view stays where it is.
 6. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
+
+Two buttons joined with `+` in a `mousebind` have to be held together, in either order. This works for every action and goes before the bindings of the single buttons. `infinite_pan` also undoes what the first button did to a window, so it can share its buttons with `moveresize`. On workspaces with another layout, mouse buttons bound to `infinite_pan` or `infinite_zoom` keep their other uses.
 
 ## Cell Prompts
 

@@ -3,7 +3,8 @@
  *   k:<keysym>   press a key            m:<mask>    hold modifiers (1 Shift,
  *   a:<keysym>   the same with Alt                  4 Ctrl, 8 Alt; 0 releases)
  *   h:<keysym>:<ms>  hold a key
- *   move <x> <y>, down, up (left button), rdown, rup (right button), wheel */
+ *   move <x> <y>, down, up (left button), rdown, rup (right button), wheel,
+ *   wheelup */
 #define _GNU_SOURCE
 #include "virtual-keyboard.h"
 #include "virtual-pointer.h"
@@ -175,8 +176,9 @@ int main(int argc, char **argv) {
 			zwlr_virtual_pointer_v1_button(ptr, now(), BTN_LEFT, arg[0] == 'd');
 		} else if (!strcmp(arg, "rdown") || !strcmp(arg, "rup")) {
 			zwlr_virtual_pointer_v1_button(ptr, now(), BTN_RIGHT, arg[1] == 'd');
-		} else if (!strcmp(arg, "wheel")) {
-			zwlr_virtual_pointer_v1_axis(ptr, now(), 0, wl_fixed_from_int(15));
+		} else if (!strcmp(arg, "wheel") || !strcmp(arg, "wheelup")) {
+			zwlr_virtual_pointer_v1_axis(ptr, now(), 0,
+										 wl_fixed_from_int(arg[5] ? -15 : 15));
 		} else {
 			fail("unknown argument", arg);
 		}
