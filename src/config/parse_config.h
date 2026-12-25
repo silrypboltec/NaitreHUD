@@ -175,6 +175,13 @@ typedef struct {
 } ConfigLayerRule;
 
 typedef struct {
+	char *name;				// regex, libinput device name
+	uint32_t accel_profile; // 0: not set
+	bool has_accel_speed;
+	double accel_speed;
+} ConfigDeviceRule;
+
+typedef struct {
 	int32_t animations;
 	int32_t layer_animations;
 	char animation_type_open[10];
@@ -312,6 +319,9 @@ typedef struct {
 	ConfigLayerRule *layer_rules; // 动态数组
 	int32_t layer_rules_count;	  // 数量
 
+	ConfigDeviceRule *device_rules;
+	int32_t device_rules_count;
+
 	ConfigWinRule *window_rules;
 	int32_t window_rules_count;
 
@@ -365,6 +375,7 @@ typedef int32_t (*FuncType)(const Arg *);
 Config config;
 
 void parse_config_file(Config *config, const char *file_path);
+static bool akuten_parse_config(Config *config);
 
 // Helper function to trim whitespace from start and end of a string
 void trim_whitespace(char *str) {
@@ -526,6 +537,21 @@ int32_t parse_fold_state(const char *str) {
 		return INVALIDFOLD;
 	}
 }
+
+// 0 stands for the default of the device
+static uint32_t parse_accel_profile(const char *str) {
+	char name[10];
+	/* setoption appends ",0,0,0" */
+	snprintf(name, sizeof(name), "%.*s", (int)strcspn(str, ","), str);
+	if (strcmp(name, "flat") == 0 || strcmp(name, "1") == 0)
+		return LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT;
+	if (strcmp(name, "adaptive") == 0 || strcmp(name, "2") == 0)
+		return LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
+	if (strcmp(name, "0") != 0)
+		fprintf(stderr, "Error: Unknown accel_profile: %s\n", str);
+	return LIBINPUT_CONFIG_ACCEL_PROFILE_NONE;
+}
+
 int64_t parse_color(const char *hex_str) {
 	char *endptr;
 	int64_t hex_num = strtol(hex_str, &endptr, 16);
@@ -1543,7 +1569,7 @@ void parse_option(Config *config, char *key, char *value) {
 	} else if (strcmp(key, "middle_button_emulation") == 0) {
 		config->middle_button_emulation = atoi(value);
 	} else if (strcmp(key, "accel_profile") == 0) {
-		config->accel_profile = atoi(value);
+		config->accel_profile = parse_accel_profile(value);
 	} else if (strcmp(key, "accel_speed") == 0) {
 		config->accel_speed = atof(value);
 	} else if (strcmp(key, "scroll_method") == 0) {
@@ -1682,6 +1708,54 @@ void parse_option(Config *config, char *key, char *value) {
 		}
 
 		config->tag_rules_count++;
+	} else if (strcmp(key, "devicerule") == 0) {
+		ConfigDeviceRule rule = {0};
+
+		char *token = strtok(value, ",");
+		while (token != NULL) {
+			char *colon = strchr(token, ':');
+			if (colon != NULL) {
+				*colon = '\0';
+				char *key = token;
+				char *val = colon + 1;
+
+				trim_whitespace(key);
+				trim_whitespace(val);
+
+				if (strcmp(key, "name") == 0) {
+					free(rule.name);
+					rule.name = strdup(val);
+				} else if (strcmp(key, "accel_profile") == 0) {
+					rule.accel_profile = parse_accel_profile(val);
+				} else if (strcmp(key, "accel_speed") == 0) {
+					rule.has_accel_speed = true;
+					rule.accel_speed = CLAMP_FLOAT(atof(val), -1.0f, 1.0f);
+				} else {
+					fprintf(stderr, "Error: Unknown devicerule option: %s\n",
+							key);
+				}
+			}
+			token = strtok(NULL, ",");
+		}
+
+		// an empty pattern would match every device
+		if (!rule.name || !*rule.name) {
+			fprintf(stderr, "Error: devicerule without a name\n");
+			free(rule.name);
+			return;
+		}
+
+		ConfigDeviceRule *rules =
+			realloc(config->device_rules,
+					(config->device_rules_count + 1) * sizeof(*rules));
+		if (!rules) {
+			fprintf(stderr,
+					"Error: Failed to allocate memory for device rules\n");
+			free(rule.name);
+			return;
+		}
+		config->device_rules = rules;
+		config->device_rules[config->device_rules_count++] = rule;
 	} else if (strcmp(key, "layerrule") == 0) {
 		config->layer_rules =
 			realloc(config->layer_rules,
@@ -2661,6 +2735,12 @@ void free_config(void) {
 		config.tag_rules_count = 0;
 	}
 
+	for (int32_t i = 0; i < config.device_rules_count; i++)
+		free(config.device_rules[i].name);
+	free(config.device_rules);
+	config.device_rules = NULL;
+	config.device_rules_count = 0;
+
 	// 释放 layer_rules
 	if (config.layer_rules) {
 		for (int32_t i = 0; i < config.layer_rules_count; i++) {
@@ -3176,7 +3256,8 @@ void parse_config(void) {
 	}
 
 	set_value_default();
-	parse_config_file(&config, filename);
+	if (cli_config_path || !akuten_parse_config(&config))
+		parse_config_file(&config, filename);
 	set_default_key_bindings(&config);
 	override_config();
 }

@@ -35,13 +35,21 @@ socket_other_than() { # waits for a Wayland socket that is not $1
 	return 1
 }
 
-# start [<config line>...]: LAYOUT (tile) and ZOOM (unset) are read as well
+# start [<config line>...]: LAYOUT (tile) and ZOOM (unset) are read as well. With
+# AKUTEN=1 the lines are those of a config.AKUTEN, which includes base.conf.
 start() {
 	{
 		cat "$(dirname "$0")/../base.conf"
 		echo "tagrule=id:1,layout_name:${LAYOUT:-tile}"
-		printf '%s\n' "$@"
+		[ -n "${AKUTEN:-}" ] || printf '%s\n' "$@"
 	} >"$TMP/naitre.conf"
+	local config="-c $TMP/naitre.conf"
+	if [ -n "${AKUTEN:-}" ]; then
+		config=
+		mkdir -p "$HOME/.config/naitre"
+		touch "$HOME/.config/naitre/akuma.enable"
+		printf '%s\n' "!:.include=$TMP/naitre.conf.:!" "$@" >"$HOME/.config/naitre/config.AKUTEN"
+	fi
 	printf 'output HEADLESS-1 resolution 1280x720\ndefault_border none\n' >"$TMP/sway.conf"
 
 	WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c "$TMP/sway.conf" >"$OUT/$T.sway.log" 2>&1 &
@@ -52,7 +60,7 @@ start() {
 	KEYBOARD=$!
 	sleep .4
 	WAYLAND_DISPLAY=$parent WLR_BACKENDS=wayland "$OUT/build${ZOOM:+-zoom}/naitre" \
-		-d -c "$TMP/naitre.conf" >"$OUT/$T.log" 2>&1 &
+		-d $config >"$OUT/$T.log" 2>&1 &
 	NAITRE=$!
 	WAYLAND_DISPLAY=$(socket_other_than "$parent") || exit 1
 	export WAYLAND_DISPLAY

@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <strings.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -997,6 +998,7 @@ static struct wlr_xwayland *xwayland;
 #include "animation/layer.h"
 #include "animation/tag.h"
 #include "config/parse_config.h"
+#include "config/akuten.h"
 #include "dispatch/bind_define.h"
 #include "ext-protocol/all.h"
 #include "fetch/fetch.h"
@@ -3086,8 +3088,26 @@ void configure_pointer(struct libinput_device *device) {
 		libinput_device_config_send_events_set_mode(device, send_events_mode);
 
 	if (libinput_device_config_accel_is_available(device)) {
-		libinput_device_config_accel_set_profile(device, accel_profile);
-		libinput_device_config_accel_set_speed(device, accel_speed);
+		uint32_t profile = accel_profile;
+		double speed = accel_speed;
+
+		// if several rules match, the last one wins
+		for (int32_t i = 0; i < config.device_rules_count; i++) {
+			const ConfigDeviceRule *r = &config.device_rules[i];
+			if (!regex_match(r->name, libinput_device_get_name(device)))
+				continue;
+			if (r->accel_profile)
+				profile = r->accel_profile;
+			if (r->has_accel_speed)
+				speed = r->accel_speed;
+		}
+
+		// libinput rejects "none", which would keep the profile from before
+		// a config reload
+		if (profile == LIBINPUT_CONFIG_ACCEL_PROFILE_NONE)
+			profile = libinput_device_config_accel_get_default_profile(device);
+		libinput_device_config_accel_set_profile(device, profile);
+		libinput_device_config_accel_set_speed(device, speed);
 	}
 }
 

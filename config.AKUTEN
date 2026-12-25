@@ -1,0 +1,327 @@
+;; AKUTEN 1
+# NaitreHUD
+
+The same settings as config.conf, for `~/.config/naitre/config.AKUTEN`. It is read
+if `wayland.windowManager.naitre.akuma.enable = true;` is set in Home Manager.
+Only the `!:` parts are settings. Everything else, like this text, is for you.
+AKUTEN.md explains all of them.
+
+## Variables
+A name without a dot is yours to choose. Write it as $terminal further down.
+
+- Terminal: !:=terminal=kitty=:!
+- Browser: !:=browser=firefox=:!
+- Accent color: !:=accent=#ff2a54=:!
+
+## Autostart
+!:< daemons:startup
+  ;; once, when NaitreHUD starts
+  wl-paste --watch cliphist store
+  dex --autostart environment naitre
+  swaybg -i /home/puppy/Pictures/gruvbox_pokemon_marnie_wp_dark.png -m fill
+  gammastep -l 52.520008:13.404954 -t 4000:4000
+  dunst
+  noctalia-shell
+  vicinae server
+  dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=wlroots
+>:!
+
+!:< helpers:reload
+  ;; when NaitreHUD starts, and again after every reload
+  xwayland-satellite :0
+>:!
+
+## Other files
+AKUTEN files, or files in the style of config.conf.
+
+!:.include=~/.config/naitre/pavucontrol.conf, ~/.config/naitre/vicinae-dmenu-run.conf, ~/.config/naitre/exit.conf.:!
+
+## Environment
+!:=env.GBM_BACKEND=nvidia-drm=:!
+!:=env.__GLX_VENDOR_LIBRARY_NAME=nvidia=:!
+!:=env.DISPLAY=:0=:!
+!:=env.XDG_CURRENT_DESKTOP=naitre=:!
+!:=env.XDG_SESSION_TYPE=wayland=:!
+!:=env.QT_QPA_PLATFORM=wayland=:!
+!:=env.QT_QPA_PLATFORMTHEME=qt5ct=:!
+!:=env.QT_WAYLAND_DISABLE_WINDOWDECORATION=1=:!
+!:=env.MOZ_ENABLE_WAYLAND=1=:!
+!:=env.NIXOS_OZONE_WL=1=:!
+!:=env.ELECTRON_OZONE_PLATFORM_HINT=wayland=:!
+!:=env.OZONE_PLATFORM=wayland=:!
+!:=env.GDK_BACKEND=wayland=:!
+!:=env.WINDOW_MANAGER=naitre=:!
+!:=env.SDL_VIDEODRIVER=wayland=:!
+
+## Keyboard, mouse and touchpad
+!:=keyboard.layout=us(altgr-intl)=:!
+!:.keyboard.options=caps:ctrl_modifier, ctrl:swapcaps.:!
+!:=keyboard.repeat.rate=25=:!
+!:=keyboard.repeat.delay=600=:!
+!:=keyboard.numlock=off=:!
+
+Speed goes from -1.0 to 1.0, and the acceleration is `flat` or `adaptive`.
+!:=pointer.accel=flat=:!
+!:=pointer.speed=0=:!
+!:=pointer.left.handed=off=:!
+!:=pointer.middle.emulation=off=:!
+!:=pointer.scroll.bind.delay=100=:!
+!:=mouse.natural.scroll=off=:!
+
+!:=touchpad.enable=on=:!
+!:=touchpad.tap=on=:!
+!:=touchpad.tap.drag=on=:!
+!:=touchpad.tap.drag.lock=on=:!
+!:=touchpad.natural.scroll=on=:!
+!:=touchpad.while.typing=off=:!
+!:=touchpad.swipe.threshold=1=:!
+
+!:< pointers:devices
+  ;; names are listed by "doas libinput list-devices"
+  ;; TrackPoint -> accel=flat, speed=0.5
+>:!
+
+## Focus and cursor
+!:=focus.follows.cursor=on=:!
+!:=focus.on.activate=on=:!
+!:=focus.across.monitors=off=:!
+!:=focus.across.workspaces=off=:!
+!:=cursor.follows.focus=on=:!
+!:=cursor.size=24=:!
+!:=system.idle.inhibit.hidden=off=:!
+
+## Appearance
+!:=border.width=4=:!
+!:=border.radius=6=:!
+!:=border.when.single=on=:!
+!:=border.radius.when.single=on=:!
+!:=opacity.focused=1.0=:!
+!:=opacity.unfocused=0.8=:!
+!:=prompt.titlebar=on=:!
+
+!:=gaps.inner.horizontal=5=:!
+!:=gaps.inner.vertical=5=:!
+!:=gaps.outer.horizontal=10=:!
+!:=gaps.outer.vertical=10=:!
+!:=gaps.smart=off=:!
+
+!:=color.background=#201b14=:!
+!:=color.border=#1d1f21=:!
+!:=color.focused=$accent=:!
+!:=color.maximized=$accent=:!
+!:=color.urgent=#ad401f=:!
+!:=color.scratchpad=#516c93=:!
+!:=color.global=#b153a7=:!
+!:=color.overlay=#14a57c=:!
+!:=color.shadow=#000000ff=:!
+
+!:=blur.enable=on=:!
+!:=blur.layers=off=:!
+!:=blur.optimized=on=:!
+!:=blur.passes=2=:!
+!:=blur.radius=5=:!
+!:=blur.noise=0.02=:!
+!:=blur.brightness=0.9=:!
+!:=blur.contrast=0.9=:!
+!:=blur.saturation=1.2=:!
+
+!:=shadow.enable=on=:!
+!:=shadow.layers=off=:!
+!:=shadow.floating.only=on=:!
+!:=shadow.size=10=:!
+!:=shadow.blur=15=:!
+!:=shadow.x=0=:!
+!:=shadow.y=0=:!
+
+## Animations
+Windows open and close with `slide`, `zoom`, `fade` or `none`. Durations are in milliseconds.
+!:=animation.enable=on=:!
+!:=animation.open=slide=:!
+!:=animation.close=zoom=:!
+!:=animation.fade.in=on=:!
+!:=animation.fade.out=on=:!
+!:=animation.fade.in.opacity=0.5=:!
+!:=animation.fade.out.opacity=0.8=:!
+!:=animation.zoom.start=0.3=:!
+!:=animation.zoom.end=0.1=:!
+!:=animation.workspace.direction=horizontal=:!
+!:=animation.layer.enable=on=:!
+
+!:=animation.duration.move=500=:!
+!:=animation.duration.open=400=:!
+!:=animation.duration.close=250=:!
+!:=animation.duration.focus=0=:!
+!:=animation.duration.workspace=350=:!
+
+!:.animation.curve.move=0.46, 1.0, 0.29, 1.:!
+!:.animation.curve.open=0.46, 1.0, 0.29, 1.:!
+!:.animation.curve.close=0.08, 0.92, 0, 1.:!
+!:.animation.curve.focus=0.46, 1.0, 0.29, 1.:!
+!:.animation.curve.workspace=0.46, 1.0, 0.29, 1.:!
+!:.animation.curve.fade.in=0.46, 1.0, 0.29, 1.:!
+!:.animation.curve.fade.out=0.5, 0.5, 0.5, 0.5.:!
+
+## Layouts
+!:=scroller.margin=20=:!
+!:=scroller.width=0.8=:!
+!:=scroller.width.when.single=1.0=:!
+!:.scroller.presets=0.5, 0.8, 1.0.:!
+!:=scroller.focus.center=off=:!
+!:=scroller.prefer.center=off=:!
+!:=scroller.focus.edge=on=:!
+!:=scroller.stack.loop=on=:!
+
+!:=master.new=on=:!
+!:=master.size=0.55=:!
+!:=master.count=1=:!
+
+!:=overview.tab=off=:!
+!:=overview.corner=off=:!
+!:=overview.corner.size=10=:!
+!:=overview.gaps.inner=5=:!
+!:=overview.gaps.outer=30=:!
+
+!:=scratchpad.width=0.8=:!
+!:=scratchpad.height=0.9=:!
+!:=snap.enable=off=:!
+!:=snap.distance=30=:!
+!:=drag.to.tile=on=:!
+
+!:< layouts:workspaces
+  ;; scroller, tile, grid, monocle, deck, center_tile, right_tile, tgmix, infinite,
+  ;; vertical_scroller, vertical_tile, vertical_grid, vertical_deck
+  1..3 -> layout=scroller
+  4    -> layout=infinite
+  5    -> layout=tile
+  6    -> layout=monocle
+  7    -> layout=grid
+  8    -> layout=center_tile
+  9    -> layout=vertical_tile
+>:!
+
+## Keys
+!:< programs:keys
+  Alt + Shift + Return -> run $terminal
+  Alt + d              -> run $browser
+  Alt + f              -> run vicinae open
+  Alt + a              -> run hyprshot -m region --clipboard-only --freeze
+  Alt + Shift + e      -> run emacs-wayland
+  Super + e            -> run thunar
+  Super + t            -> run marker
+  Super + l            -> run hyprlock -c ~/.config/hyprlock/hyprlock.conf
+  Alt + Shift + r      -> reload
+>:!
+
+!:< focusing:keys
+  Alt + Left        -> focus left
+  Alt + Right       -> focus right
+  Alt + Up          -> focus up
+  Alt + Down        -> focus down
+  Alt + Shift + Tab -> focus next
+
+  Super + Shift + Left  -> focus monitor left
+  Super + Shift + Right -> focus monitor right
+>:!
+
+!:< windows:keys
+  Alt + Shift + q -> close
+
+  Alt + Shift + Left  -> swap left
+  Alt + Shift + Right -> swap right
+  Alt + Shift + Up    -> swap up
+  Alt + Shift + Down  -> swap down
+
+  Alt + g             -> toggle global
+  Alt + Shift + Space -> toggle floating
+  Alt + Shift + m     -> toggle maximized
+  Alt + Shift + f     -> toggle fullscreen
+  Super + Shift + f   -> toggle fake fullscreen
+  Super + o           -> toggle overlay
+  Super + i           -> minimize
+  Super + Shift + i   -> restore
+  Super + Ctrl + i    -> toggle scratchpad
+
+  Ctrl + Shift + Alt + Left  -> move by -50 0
+  Ctrl + Shift + Alt + Right -> move by 50 0
+  Ctrl + Shift + Alt + Up    -> move by 0 -50
+  Ctrl + Shift + Alt + Down  -> move by 0 50
+
+  Ctrl + Alt + Left  -> resize by -50 0
+  Ctrl + Alt + Right -> resize by 50 0
+  Ctrl + Alt + Up    -> resize by 0 -50
+  Ctrl + Alt + Down  -> resize by 0 50
+  Ctrl + Alt + h     -> resize by -10 0
+  Ctrl + Alt + l     -> resize by 10 0
+  Ctrl + Alt + k     -> resize by 0 -10
+  Ctrl + Alt + j     -> resize by 0 10
+>:!
+
+!:< workspaces:keys
+  Alt + 1..9         -> workspace 1..9
+  Alt + Shift + 1..9 -> move to workspace 1..9
+
+  Super + Left                 -> workspace left
+  Super + Right                -> workspace right
+  Ctrl + Super + Shift + Left  -> workspace left occupied
+  Ctrl + Super + Shift + Right -> workspace right occupied
+  Ctrl + Super + Left          -> move to workspace left
+  Ctrl + Super + Right         -> move to workspace right
+  Super + Alt + Left           -> move to monitor left
+  Super + Alt + Right          -> move to monitor right
+>:!
+
+!:< arranging:keys
+  Alt + Space     -> layout next
+  Super + Space   -> toggle overview
+  Alt + comma     -> stack left
+  Alt + period    -> stack right
+  Alt + Shift + a -> column width 1.0
+  Alt + Shift + x -> gaps 1
+  Alt + Shift + z -> gaps -1
+  Alt + Shift + g -> toggle gaps
+>:!
+
+!:< canvas:keys
+  ;; the infinite layout
+  Alt + Tab           -> canvas move start
+  Alt + Tab (release) -> canvas move end
+  Alt + c             -> canvas center
+  Alt + Shift + c     -> canvas center
+  Alt + w             -> canvas call window
+  Alt + Shift + z     -> canvas zoom reset
+  Alt + m             -> toggle minimap
+>:!
+
+!:< prompts:keys
+  Alt + t -> toggle prompts
+  Alt + n -> new prompt
+>:!
+
+## Mouse and touchpad
+!:< buttons:mouse
+  Alt + Left         -> drag move
+  Alt + Right        -> drag resize
+  Alt + Left + Right -> canvas pan
+
+  ;; without a modifier these work in the overview, Middle on every window
+  Left   -> toggle overview always
+  Middle -> toggle maximized
+  Right  -> close
+>:!
+
+!:< wheel:scroll
+  Super + Up   -> workspace left occupied
+  Super + Down -> workspace right occupied
+  ;; two fingers pan and a pinch zooms, in any direction
+  Alt + Up     -> canvas pan
+  Alt + Up     -> canvas zoom
+>:!
+
+## Rules
+!:< placement:windows
+  app=vesktop -> workspace=2
+>:!
+
+!:< launcher:layers
+  rofi -> open=zoom, close=zoom
+>:!

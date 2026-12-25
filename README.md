@@ -287,6 +287,57 @@ This option, when enabled, allows you to, when invoking either `scroller_stack_l
 
 So invoking `scoller_stack_left` on the selected leftmost window on your desktop, while `stacker_loop=1` is in your config, will move the window all the way to the right of all present windows, and create a new stack with the last window present all the way to the right.
 
+## Pointer Speed per Device
+`accel_profile` (`flat` or `adaptive`) and `accel_speed` (`-1.0` to `1.0`) in your `~/.config/naitre/config.conf` apply to all pointer devices. A `devicerule` replaces them for a single one:
+```
+accel_profile=flat
+accel_speed=0
+devicerule=name:Synaptics TM2722-001,accel_profile:adaptive,accel_speed:0.3
+devicerule=name:TPPS/2 IBM TrackPoint,accel_speed:-0.4
+devicerule=name:MX Master,accel_profile:flat,accel_speed:-0.8
+```
+- `name` is the device name shown by `sudo libinput list-devices`, or a part of it. It is a case-sensitive regular expression, as in `windowrule`: put a `\` before characters such as `(` or `+`, and write `.` in place of a comma.
+- An option missing from the rule keeps its global value. If several rules match a device, the last one wins.
+- Rules also apply to devices connected later, and `reload_config` applies changes right away.
+
+## Akuma Tenshi Configuration
+> Experimental. `config.conf` keeps working exactly as before.
+
+NaitreHUD can read a second configuration format, written like an Akuma Tenshi (`.AKUTEN`) document. Turn it on in Home Manager:
+```nix
+wayland.windowManager.naitre.akuma = {
+  enable = true;
+  # Optional. Without it, write ~/.config/naitre/config.AKUTEN yourself.
+  settings = builtins.readFile ./config.AKUTEN;
+};
+```
+`~/.config/naitre/config.AKUTEN` is then read instead of `config.conf`. If it cannot be read, `config.conf` is used. `naitre -c FILE` always expects the `config.conf` format. [`config.AKUTEN`](config.AKUTEN) in this repository has the same settings as the default `config.conf` and is a good file to start from.
+
+```
+;; AKUTEN 1
+# My desktop
+Text like this is ignored, so you can take notes. These are settings:
+
+!:=terminal=kitty=:!
+!:=border.width=2=:!
+!:=color.focused=#ff2a54=:!
+!:.scroller.presets=0.5, 0.8, 1.0.:!
+
+!:< programs:keys
+  ;; a comment
+  Alt + Return       -> run $terminal
+  Alt + Shift + q    -> close
+  Alt + 1..9         -> workspace 1..9
+  Alt + Shift + 1..9 -> move to workspace 1..9
+>:!
+
+!:< games:windows
+  app=steam, title=Friends -> float, workspace=3, opacity.focused=0.9
+>:!
+```
+
+**[The config.AKUTEN Handbook](AKUTEN.md)** explains the format step by step and lists every block, action and option with its default, along with the old names from `config.conf`.
+
 # Credits
 Originally, this was a fork of the [MangoWC](https://github.com/mangowm/mango) Wayland Compositor and Window Manager, with a few added features and changes made to it, that I found to be useful, necessary, or wanted but were missing at the time. All credit to the base code that was used first, and any other re-used or re-purposed code goes to the creator of [MangoWC](https://github.com/mangowm/mango) [DreamMaoMao](https://github.com/DreamMaoMao).
 

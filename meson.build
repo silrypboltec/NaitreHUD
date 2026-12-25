@@ -102,34 +102,49 @@ if get_option('asan')
   link_args += '-fsanitize=address'
 endif
 
+naitre_deps = [
+  libm,
+  xcb,
+  xlibs,
+  libscenefx_dep,
+  wayland_server_dep,
+  wlroots_dep,
+  xkbcommon_dep,
+  pixman_dep,
+  libinput_dep,
+  libwayland_client_dep,
+  pcre2_dep,
+  glesv2_dep,
+  pangocairo_dep,
+  vterm_dep,
+  libdrm_dep,
+]
+
 executable('naitre',
   'src/naitre.c',
   'src/common/util.c',
   'src/ext-protocol/wlr_ext_workspace_v1.c',
   wayland_sources,
-  dependencies : [
-    libm,
-    xcb,
-    xlibs,
-    libscenefx_dep,
-    wayland_server_dep,
-    wlroots_dep,
-    xkbcommon_dep,
-    pixman_dep,
-    libinput_dep,
-    libwayland_client_dep,
-    pcre2_dep,
-    glesv2_dep,
-    pangocairo_dep,
-    vterm_dep,
-    libdrm_dep,
-  ],
+  dependencies : naitre_deps,
   install : true,
   c_args : c_args,
   link_args : link_args,
 )
 
 test('cell-eval', executable('cell-eval-test', 'tests/cell-eval.c', dependencies : [libm]))
+# compiles the whole compositor once more, so only for "meson test"
+test('akuten', executable('akuten-test',
+    'tests/akuten.c',
+    'src/common/util.c',
+    'src/ext-protocol/wlr_ext_workspace_v1.c',
+    wayland_sources,
+    dependencies : naitre_deps,
+    c_args : c_args,
+    link_args : link_args,
+    build_by_default : false,
+  ),
+  args : [meson.current_source_dir()],
+)
 
 # build mmsg (hud-msg)
 dwl_ipc_protocol = 'protocols/dwl-ipc-unstable-v2.xml'

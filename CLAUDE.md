@@ -10,7 +10,7 @@ nix develop -c sh -c 'meson setup /tmp/naitre-build . $mesonFlags -Db_sanitize=a
 ```
 
 - The flake only sees files git knows. After creating a file, run `git add -N <file>`, or the Nix build fails with a missing include.
-- `meson test` runs only `tests/cell-eval.c` (the command parser). Everything else is covered by `tests/nested/run.sh`, see "Testing a change".
+- `meson test` runs `tests/cell-eval.c` (the command parser) and `tests/akuten.c` (`config.AKUTEN` against `config.conf`). Everything else is covered by `tests/nested/run.sh`, see "Testing a change".
 - Do not use `scripts/build.sh`: it deletes `build/`. Do not run `clang-format`: there is no `.clang-format`, so it would restyle every file.
 - A new library goes into both `meson.build` and `nix/default.nix`.
 
@@ -28,7 +28,7 @@ nix develop -c sh -c 'meson setup /tmp/naitre-build . $mesonFlags -Db_sanitize=a
 | `src/client/client.h` | Wrappers hiding the difference between xdg and X11 windows |
 | `src/client/scale.h` | Draws the surfaces of zoomed windows, see "Scaled windows" |
 | `src/layout/` | Layouts; `arrange.h` decides who is visible and calls them |
-| `src/config/` | `preset.h` defaults, `parse_config.h` parser |
+| `src/config/` | `preset.h` defaults, `parse_config.h` parser, `akuten.h` second format |
 | `src/dispatch/` | Actions that can be bound to keys |
 | `src/ext-protocol/` | Protocols, JSON IPC socket, `capture-shield.h` |
 | `src/cell/` | Cell prompts, see below |
@@ -39,10 +39,14 @@ Config is read from `~/.config/naitre/config.conf`, then `/etc/naitre/config.con
 ### Adding a config option
 1. Default in `preset.h`.
 2. In `parse_config.h`: a field in `Config`, the key in `parse_option`, the clamp in `override_config`, the default in `set_value_default`. Missing one of the last two silently ignores the setting or breaks reloading.
-3. `config.conf` and `README.md`.
+3. `akuten.h`: a line in `akuten_options` (or the table of the rule).
+4. `config.conf`, `config.AKUTEN`, `AKUTEN.md` (name and default) and `README.md`.
 
 ### Adding a bindable action
-Declare it in `bind_declare.h`, define it in `bind_define.h` (or its feature's file), and add the name to `parse_func_name` in `parse_config.h`.
+Declare it in `bind_declare.h`, define it in `bind_define.h` (or its feature's file), and add the name to `parse_func_name` in `parse_config.h` and to `akuten_actions` in `akuten.h` and to `AKUTEN.md`.
+
+### `config.AKUTEN`
+Read instead of `config.conf` if `~/.config/naitre/akuma.enable` exists, which the Home Manager option `akuma.enable` creates. `akuten.h` only has syntax and names; values go through `parse_option` and `parse_func_name`. `tests/akuten.c` fails if a name of `config.conf` is missing there, and if `AKUTEN.md` lacks a name, has a wrong default or an example with a mistake. Code blocks there without a language are examples.
 
 ## Windows: things that break easily
 

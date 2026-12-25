@@ -172,6 +172,33 @@ in {
           '';
         };
       };
+      akuma = {
+        enable = mkOption {
+          description = ''
+            Read {file}`~/.config/naitre/config.AKUTEN` instead of
+            {file}`~/.config/naitre/config.conf`. Experimental.
+          '';
+          type = types.bool;
+          default = false;
+          example = true;
+        };
+        settings = mkOption {
+          description = ''
+            Content of {file}`~/.config/naitre/config.AKUTEN`. Leave it empty
+            to manage that file yourself.
+          '';
+          type = types.lines;
+          default = "";
+          example = ''
+            !:=border.width=2=:!
+
+            !:< programs:keys
+              Alt + Return -> run kitty
+              Alt + 1..9   -> workspace 1..9
+            >:!
+          '';
+        };
+      };
       autostart_sh = mkOption {
         description = "WARNING: This is a shell script, but no need to add a shebang.";
         type = types.lines;
@@ -241,6 +268,13 @@ in {
     xdg.configFile = {
       "naitre/${if cfg.modularize.enable then "main.conf" else "config.conf"}" = lib.mkIf (cfg.settings != "") {
         text = cfg.settings;
+      };
+      # naitre looks for this file to choose the format
+      "naitre/akuma.enable" = lib.mkIf cfg.akuma.enable {
+        text = "";
+      };
+      "naitre/config.AKUTEN" = lib.mkIf (cfg.akuma.enable && cfg.akuma.settings != "") {
+        text = cfg.akuma.settings;
       };
       "naitre/autostart.sh" = lib.mkIf (cfg.autostart_sh != "") {
         source = autostart_sh;
