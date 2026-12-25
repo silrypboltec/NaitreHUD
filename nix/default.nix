@@ -3,6 +3,7 @@
   libX11,
   libdrm,
   libinput,
+  libvterm-neovim,
   libxcb,
   libxkbcommon,
   pango,
@@ -50,6 +51,7 @@ stdenv.mkDerivation {
     [
       libdrm
       libinput
+      libvterm-neovim
       libxcb
       libxkbcommon
       pango

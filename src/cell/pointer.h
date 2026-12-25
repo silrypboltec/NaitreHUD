@@ -24,6 +24,7 @@ static struct {
 static struct {
 	Cell *cell;
 	double dx, dy; /* from the cursor to the block's corner */
+	bool preview;  /* moving the preview in a window, not a block */
 } cell_move;
 
 static struct {
@@ -85,6 +86,29 @@ static const struct wlr_data_source_impl cell_source_impl = {
 	.destroy = cell_source_destroy,
 };
 
+/* Offers a copy of text to other clients. */
+static CellSource *cell_source_create(const char *text) {
+	static const char *const mimes[] = {"text/plain;charset=utf-8",
+										"text/plain", "UTF8_STRING", "TEXT",
+										"STRING"};
+	CellSource *s = ecalloc(1, sizeof(*s));
+	wlr_data_source_init(&s->base, &cell_source_impl);
+	s->text = strdup(text);
+	for (size_t i = 0; i < LENGTH(mimes); i++) {
+		char **mime = wl_array_add(&s->base.mime_types, sizeof(*mime));
+		if (mime)
+			*mime = strdup(mimes[i]);
+	}
+	return s;
+}
+
+/* Puts text into the clipboard. */
+static void cell_copy(const char *text) {
+	if (*text)
+		wlr_seat_set_selection(seat, &cell_source_create(text)->base,
+							   wl_display_next_serial(dpy));
+}
+
 static void cell_drag_dropped(struct wl_listener *l, void *data) {
 	cell_drag.dropped = true;
 }
@@ -117,9 +141,6 @@ static void cell_drag_ended(struct wl_listener *l, void *data) {
 
 static void cell_start_drag(Cell *cell, bool box,
 							struct wlr_pointer_button_event *event) {
-	static const char *const mimes[] = {"text/plain;charset=utf-8",
-										"text/plain", "UTF8_STRING", "TEXT",
-										"STRING"};
 	CellText *text = box ? &cell->out : &cell->content;
 	/* only consulted for drags without a source, any client will do */
 	if (seat->drag || wl_list_empty(&seat->clients))
@@ -127,15 +148,8 @@ static void cell_start_drag(Cell *cell, bool box,
 	struct wlr_seat_client *sc =
 		wl_container_of(seat->clients.next, sc, link);
 
-	CellSource *s = ecalloc(1, sizeof(*s));
-	wlr_data_source_init(&s->base, &cell_source_impl);
+	CellSource *s = cell_source_create(text->text);
 	s->base.actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
-	s->text = strdup(text->text);
-	for (size_t i = 0; i < LENGTH(mimes); i++) {
-		char **mime = wl_array_add(&s->base.mime_types, sizeof(*mime));
-		if (mime)
-			*mime = strdup(mimes[i]);
-	}
 
 	struct wlr_drag *drag = wlr_drag_create(sc, &s->base, NULL);
 	if (!drag) {
@@ -301,7 +315,11 @@ static bool cell_motion(void) {
 	if (!b)
 		return false;
 	Monitor *m = xytomon(cursor->x, cursor->y);
-	if (m) {
+	if (cell_move.preview) {
+		b->px = (cursor->x + cell_move.dx) / b->view.zoom;
+		b->py = (cursor->y + cell_move.dy) / b->view.zoom;
+		request_fresh_all_monitors();
+	} else if (m) {
 		b->parent = 0;
 		b->mon = m;
 		b->tags = m->tagset[m->seltags];
@@ -322,6 +340,22 @@ static Cell *cell_create_block(const char *name, char *text) {
 	return b;
 }
 
+/* In the middle of the screen, or beside the ones already there. */
+static void cell_center_block(Cell *b) {
+	Cell *o;
+	int32_t shift = 0;
+	wl_list_for_each(o, &cells, link) {
+		if (o != b && !o->client && o->standalone)
+			shift += 30;
+	}
+	b->mon = selmon;
+	b->tags = selmon->tagset[selmon->seltags];
+	b->x = selmon->m.x + (selmon->m.width - CELL_MIN_W) / 2 + shift % 240;
+	b->y = selmon->m.y + selmon->m.height / 3 + shift % 240;
+	infinite_to_world(selmon, b->x, b->y, &b->x, &b->y);
+	cell_changed(b);
+}
+
 /* Turns the box into a block of its own, attached below the cell. */
 static void cell_promote(Cell *cell) {
 	Cell *b = cell_create_block("text", cell->out.text);
@@ -339,15 +373,16 @@ static void cell_click_block(Cell *b, struct wlr_pointer_button_event *event,
 	wlr_scene_node_raise_to_top(&b->tree->node);
 	if (cell_prompting(b)) {
 		cell_block_focus = b;
-		cell_active = true;
+		cell_active = !b->term || b->collapsed || y < b->size.body;
 	}
 	if (event->button != BTN_LEFT)
 		return;
-	if (*b->content.text && y < b->size.bar && x > b->size.w - 44) {
+	if ((b->term || *b->content.text) && y < b->size.bar && x > b->size.w - 44) {
 		b->collapsed = !b->collapsed;
 		cell_changed(b);
 	} else if (y < b->size.bar) {
 		cell_move.cell = b;
+		cell_move.preview = false;
 		cell_move.dx = b->tree->node.x - cursor->x;
 		cell_move.dy = b->tree->node.y - cursor->y;
 	} else if (y >= b->size.body && *b->content.text && !b->collapsed) {
@@ -437,12 +472,18 @@ static bool cell_button(struct wlr_pointer_button_event *event,
 	if (!cell)
 		return false;
 	bool box = cell->box && node == &cell->box->node;
+	bool preview = cell->preview && node == &cell->preview->node;
 	if (cell->client) {
 		focusclient(cell->client, 1);
 		cell_block_focus = NULL;
-		cell_active = true;
+		cell_active = !preview;
 	}
-	if (box && event->button == BTN_LEFT)
+	if (preview && event->button == BTN_LEFT) {
+		cell_move.cell = cell;
+		cell_move.preview = true;
+		cell_move.dx = cell->px * cell->view.zoom - cursor->x;
+		cell_move.dy = cell->py * cell->view.zoom - cursor->y;
+	} else if (box && event->button == BTN_LEFT)
 		cell_start_drag(cell, true, event);
 	else if (box && event->button == BTN_RIGHT)
 		cell_promote(cell);
@@ -466,7 +507,10 @@ static bool cell_scroll(struct wlr_pointer_axis_event *event) {
 	bool box = cell->box && node == &cell->box->node;
 	if (!box && cell->client)
 		return false;
-	(box ? &cell->out : &cell->content)->scroll += event->delta / 5;
+	if (!box && cell->term)
+		cell_term_scroll(cell->term, event->delta / 5);
+	else
+		(box ? &cell->out : &cell->content)->scroll += event->delta / 5;
 	cell_changed(cell);
 	return true;
 }

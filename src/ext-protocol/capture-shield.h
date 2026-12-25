@@ -90,9 +90,10 @@ void client_draw_shield(Client *c, struct ivec2 off) {
 	}
 
 	x = off.x + (int32_t)c->bw;
-	y = off.y + (int32_t)c->bw;
+	y = off.y + (int32_t)c->bw + cell_bar(c);
 	w = c->animation.current.width - 2 * (int32_t)c->bw - off.width - off.x;
-	h = c->animation.current.height - 2 * (int32_t)c->bw - off.height - off.y;
+	h = c->animation.current.height - 2 * (int32_t)c->bw - cell_bar(c) -
+		off.height - off.y;
 	if (w <= 0 || h <= 0) {
 		wlr_scene_node_set_enabled(&c->shield->node, false);
 		return;

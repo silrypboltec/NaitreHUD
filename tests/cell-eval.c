@@ -17,7 +17,7 @@ static void bad(const char *s) {
 static void show(const CellNode *n, char *out) {
 	static const char *const kinds[] = {"text", "stdin",  "read",	"sh",
 										"calc", "send",	  "type",	"filter",
-										"launch", "capture", "exit"};
+										"launch", "capture", "recover", "exit"};
 	out += strlen(out);
 	out += sprintf(out, "%s%s", kinds[n->kind],
 				   n->part == CELL_REGION	   ? ":region"
@@ -103,6 +103,7 @@ int main(void) {
 	tree("exit", "exit");
 	tree("exit(2)", "exit#2");
 	tree("capture", "capture");
+	tree("recover", "recover");
 	tree("launch(\"firefox --private-window\")",
 		 "launch[text'firefox --private-window']");
 	tree("launch(!(brave))", "launch[text'brave']");

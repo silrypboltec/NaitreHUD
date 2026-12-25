@@ -40,6 +40,7 @@ libwayland_client_dep = dependency('wayland-client')
 pcre2_dep = dependency('libpcre2-8')
 glesv2_dep = dependency('glesv2')
 pangocairo_dep = dependency('pangocairo')
+vterm_dep = dependency('vterm')
 libdrm_dep = dependency('libdrm').partial_dependency(includes : true, compile_args : true)
 libscenefx_dep = dependency('scenefx-0.4',version: '>=0.4.1')
 
@@ -116,6 +117,7 @@ executable('naitre',
     pcre2_dep,
     glesv2_dep,
     pangocairo_dep,
+    vterm_dep,
     libdrm_dep,
   ],
   install : true,

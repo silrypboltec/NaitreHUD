@@ -393,6 +393,7 @@ struct Client {
 	uint32_t ipc_id; /* stable id exposed over the JSON IPC socket */
 	struct Cell *cell; /* command prompt, see cell/cell.h */
 	Client *swallowing, *swallowedby;
+	struct wlr_box grow_from; /* cell prompt it was launched from */
 	bool is_clip_to_hide;
 	bool drag_to_tile;
 	bool scratchpad_switching_mon;
@@ -670,6 +671,8 @@ static void setgaps(int32_t oh, int32_t ov, int32_t ih, int32_t iv);
 static void setmon(Client *c, Monitor *m, uint32_t newtags, bool focus);
 static void setpsel(struct wl_listener *listener, void *data);
 static void cell_note_selection(struct wl_listener *listener, void *data);
+static int32_t cell_bar(Client *c);
+static void cell_bars_changed(void);
 static void setsel(struct wl_listener *listener, void *data);
 static void setup(void);
 static void startdrag(struct wl_listener *listener, void *data);
@@ -1005,7 +1008,7 @@ void client_change_mon(Client *c, Monitor *m) {
 void applybounds(Client *c, struct wlr_box *bbox) {
 	/* set minimum possible */
 	c->geom.width = MAX(1 + 2 * (int32_t)c->bw, c->geom.width);
-	c->geom.height = MAX(1 + 2 * (int32_t)c->bw, c->geom.height);
+	c->geom.height = MAX(1 + 2 * (int32_t)c->bw + cell_bar(c), c->geom.height);
 
 	if (c->geom.x >= bbox->x + bbox->width)
 		c->geom.x = bbox->x + bbox->width - c->geom.width;
@@ -1432,9 +1435,15 @@ void applyrules(Client *c) {
 
 	// apply swallow rule
 	c->pid = client_get_pid(c);
-	if (!c->noswallow && !c->isfloating && !client_is_float_type(c) &&
-		!c->surface.xdg->initial_commit) {
-		Client *p = termforwin(c);
+	struct Cell *host = cell_launched_in(c);
+	if (host && !host->client) {
+		cell_grow(host, c);
+		mon = host->mon;
+		newtags = host->tags;
+	} else if (host || (!c->noswallow && !c->isfloating &&
+						!client_is_float_type(c) &&
+						!c->surface.xdg->initial_commit)) {
+		Client *p = host ? host->client : termforwin(c);
 		if (p && !p->isminimized) {
 			c->swallowedby = p;
 			p->swallowing = c;
@@ -1445,6 +1454,8 @@ void applyrules(Client *c) {
 			wl_list_remove(&p->flink);
 			mon = p->mon;
 			newtags = p->tags;
+			if (host)
+				cell_replaced(host, c, false);
 		}
 	}
 
@@ -2504,7 +2515,7 @@ void commitnotify(struct wl_listener *listener, void *data) {
 		if (c->mon) {
 			wlr_xdg_toplevel_set_bounds(c->surface.xdg->toplevel,
 										c->mon->w.width - 2 * c->bw,
-										c->mon->w.height - 2 * c->bw);
+										c->mon->w.height - 2 * c->bw - cell_bar(c));
 		}
 
 		if (c->decoration)
@@ -2523,7 +2534,7 @@ void commitnotify(struct wl_listener *listener, void *data) {
 	if (!c->dirty) {
 		new_geo = &c->surface.xdg->geometry;
 		c->dirty = new_geo->width != c->geom.width - 2 * c->bw ||
-				   new_geo->height != c->geom.height - 2 * c->bw ||
+				   new_geo->height != c->geom.height - 2 * c->bw - cell_bar(c) ||
 				   new_geo->x != 0 || new_geo->y != 0;
 	}
 
@@ -2534,7 +2545,7 @@ void commitnotify(struct wl_listener *listener, void *data) {
 
 	new_geo = &c->surface.xdg->geometry;
 	c->dirty = new_geo->width != c->geom.width - 2 * c->bw ||
-			   new_geo->height != c->geom.height - 2 * c->bw ||
+			   new_geo->height != c->geom.height - 2 * c->bw - cell_bar(c) ||
 			   new_geo->x != 0 || new_geo->y != 0;
 }
 
@@ -2570,7 +2581,7 @@ void commitpopup(struct wl_listener *listener, void *data) {
 	}
 	box = type == LayerShell ? l->mon->m : c->mon->w;
 	box.x -= (type == LayerShell ? l->scene->node.x : c->geom.x);
-	box.y -= (type == LayerShell ? l->scene->node.y : c->geom.y);
+	box.y -= (type == LayerShell ? l->scene->node.y : c->geom.y + cell_bar(c));
 	wlr_xdg_popup_unconstrain_from_box(popup, &box);
 
 	wl_list_remove(&listener->link);
@@ -3160,7 +3171,7 @@ void cursorwarptohint(void) {
 	toplevel_from_wlr_surface(active_constraint->surface, &c, NULL);
 	if (c && active_constraint->current.cursor_hint.enabled) {
 		wlr_cursor_warp(cursor, NULL, sx + c->geom.x + c->bw,
-						sy + c->geom.y + c->bw);
+						sy + c->geom.y + c->bw + cell_bar(c));
 		wlr_seat_pointer_warp(active_constraint->seat, sx, sy);
 	}
 }
@@ -3930,7 +3941,7 @@ mapnotify(struct wl_listener *listener, void *data) {
 
 	// init client geom
 	c->geom.width += 2 * c->bw;
-	c->geom.height += 2 * c->bw;
+	c->geom.height += 2 * c->bw + cell_bar(c);
 
 	/* Handle unmanaged clients first so we can return prior create borders
 	 */
@@ -4164,7 +4175,7 @@ void motionnotify(uint32_t time, struct wlr_input_device *device, double dx,
 			if (c && active_constraint->surface ==
 						 seat->pointer_state.focused_surface) {
 				sx = cursor->x - c->geom.x - c->bw;
-				sy = cursor->y - c->geom.y - c->bw;
+				sy = cursor->y - c->geom.y - c->bw - cell_bar(c);
 				if (wlr_region_confine(&active_constraint->region, sx, sy,
 									   sx + dx, sy + dy, &sx_confined,
 									   &sy_confined)) {
@@ -5669,9 +5680,10 @@ void unmapnotify(struct wl_listener *listener, void *data) {
 	Client *next_in_stack = c->next_in_stack;
 	Client *prev_in_stack = c->prev_in_stack;
 	c->iskilling = 1;
-	cell_hide(c->cell);
+	cell_unmap(c);
 
 	if (animations && !c->is_clip_to_hide && !c->isminimized &&
+		!c->swallowing &&
 		(!c->mon || VISIBLEON(c, c->mon)))
 		init_fadeout_client(c);
 	cell_free(c->cell);
@@ -5753,7 +5765,8 @@ void unmapnotify(struct wl_listener *listener, void *data) {
 	}
 
 	if (c->swallowing) {
-		c->swallowing->swallowedby = NULL;
+		if (c->swallowing->swallowedby == c)
+			c->swallowing->swallowedby = NULL;
 		c->swallowing = NULL;
 	}
 
@@ -6152,9 +6165,10 @@ void configurex11(struct wl_listener *listener, void *data) {
 		!c->mon->pertag->ltidxs[c->mon->pertag->curtag]->arrange) {
 		resize(c,
 			   (struct wlr_box){.x = event->x - c->bw,
-								.y = event->y - c->bw,
+								.y = event->y - c->bw - cell_bar(c),
 								.width = event->width + c->bw * 2,
-								.height = event->height + c->bw * 2},
+								.height =
+									event->height + c->bw * 2 + cell_bar(c)},
 			   0);
 	} else {
 		arrange(c->mon, false, false);

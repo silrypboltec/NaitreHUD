@@ -109,6 +109,7 @@ enum CellKind {
 	CELL_FILTER,
 	CELL_LAUNCH,
 	CELL_CAPTURE,
+	CELL_RECOVER,
 	CELL_EXIT,
 };
 
@@ -459,6 +460,8 @@ static CellNode *cell_parse_command(CellParser *s) {
 		return cell_node(CELL_STDIN);
 	if (cell_is_word(word, len, "capture"))
 		return cell_node(CELL_CAPTURE);
+	if (cell_is_word(word, len, "recover"))
+		return cell_node(CELL_RECOVER);
 	if (cell_is_word(word, len, "exit")) {
 		static const char usage[] = "usage: exit or exit(<cell>)";
 		n = cell_node(CELL_EXIT);
@@ -570,6 +573,7 @@ static const CellHint cell_commands[] = {
 	{"pipe(", "pipe text through commands"},
 	{"read", "extract the text"},
 	{"read(", "a region, the selection, a cell"},
+	{"recover", "bring back a replaced window"},
 	{"stdin", "text piped in from a linked cell"},
 	{"string(", "text as it is"},
 	{"type(", "type text into a cell"},

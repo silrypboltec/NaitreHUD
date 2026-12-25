@@ -148,25 +148,29 @@ void infinite_apply_view(Client *c) {
 	double z = infinite_zoom_of(c->mon);
 	struct wlr_box b = c->animation.current;
 	int32_t bw = c->bw ? MAX(1, (int32_t)round(c->bw * z)) : 0;
+	int32_t top = bw + (int32_t)round(cell_bar(c) * z);
 	int32_t w = MAX(1, (int32_t)round(b.width * z));
 	int32_t h = MAX(1, (int32_t)round(b.height * z));
 
 	wlr_scene_node_set_position(&c->scene->node, (int32_t)round(b.x * z + cam->ox),
 								(int32_t)round(b.y * z + cam->oy));
-	wlr_scene_node_set_position(&c->scene_surface->node, bw, bw);
-	wlr_scene_subsurface_tree_set_clip(&c->scene_surface->node, NULL);
+	wlr_scene_node_set_position(&c->scene_surface->node, bw, top);
+	/* while its size changes, it stays inside the border; clips do not zoom */
+	if (!c->animation.running || z != 1.0)
+		wlr_scene_subsurface_tree_set_clip(&c->scene_surface->node, NULL);
 
 	wlr_scene_rect_set_size(c->border, bw ? w : 0, bw ? h : 0);
 	wlr_scene_node_set_position(&c->border->node, 0, 0);
 	wlr_scene_rect_set_clipped_region(
 		c->border, (struct clipped_region){
-					   .area = {bw, bw, GEZERO(w - 2 * bw), GEZERO(h - 2 * bw)},
+					   .area = {bw, top, GEZERO(w - 2 * bw), GEZERO(h - bw - top)},
 					   .corner_radius = border_radius,
 					   .corners = set_client_corner_location(c)});
 
 	if (c->shield && c->shield->node.enabled) {
-		wlr_scene_node_set_position(&c->shield->node, bw, bw);
-		wlr_scene_rect_set_size(c->shield, GEZERO(w - 2 * bw), GEZERO(h - 2 * bw));
+		wlr_scene_node_set_position(&c->shield->node, bw, top);
+		wlr_scene_rect_set_size(c->shield, GEZERO(w - 2 * bw),
+								GEZERO(h - bw - top));
 	}
 
 	if (z != 1.0) {

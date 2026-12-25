@@ -26,6 +26,25 @@ static char *cell_one_line(const char *text, size_t room) {
 	return line;
 }
 
+/* The clipboard's text arrived. Frees nothing. */
+static void cell_pasted(Cell *cell, char *text, bool term) {
+	if (term && cell->term) {
+		vterm_keyboard_start_paste(cell->term->vt);
+		cell_launch_type(cell->term, text);
+		vterm_keyboard_end_paste(cell->term->vt);
+		return;
+	}
+	if (*cell->result) { /* like typing: starts a new command */
+		cell->input[0] = cell->result[0] = '\0';
+		cell->caret = 0;
+	}
+	char *line = cell_one_line(g_strchomp(text),
+							   CELL_INPUT_MAX - 1 - strlen(cell->input));
+	cell_insert(cell, cell->caret, line);
+	g_free(line);
+	cell_changed(cell);
+}
+
 /* Text from a linked cell: becomes stdin, and is put into the prompt unless a
  * command there uses stdin. */
 static void cell_receive(Cell *cell, const char *text) {
@@ -51,35 +70,47 @@ static void cell_receive(Cell *cell, const char *text) {
 	cell_changed(cell);
 }
 
+/* ---- history ---- */
+
+#define CELL_HISTORY_MAX 500
+
+static GPtrArray *cell_history; /* commands run in any cell, oldest first */
+
+static void cell_remember(Cell *cell) {
+	if (!cell_history)
+		cell_history = g_ptr_array_new_with_free_func(g_free);
+	guint n = cell_history->len;
+	if (!n || strcmp(g_ptr_array_index(cell_history, n - 1), cell->input))
+		g_ptr_array_add(cell_history, g_strdup(cell->input));
+	if (cell_history->len > CELL_HISTORY_MAX)
+		g_ptr_array_remove_index(cell_history, 0);
+	cell->past = 0;
+}
+
+/* Goes back in the history, or forward to what was being typed. */
+static void cell_recall(Cell *cell, bool back) {
+	size_t count = cell_history ? cell_history->len : 0;
+	if (back ? cell->past >= count : !cell->past)
+		return;
+	if (!cell->past) {
+		g_free(cell->draft);
+		/* a command that was run is the newest entry already */
+		cell->draft = g_strdup(*cell->result ? "" : cell->input);
+	}
+	cell->past += back ? 1 : -1;
+	const char *text = cell->past ? g_ptr_array_index(cell_history,
+													  count - cell->past)
+								  : cell->draft;
+	g_strlcpy(cell->input, text, sizeof(cell->input));
+	cell->caret = strlen(cell->input);
+}
+
 /* ---- commands ---- */
 
 static void cell_set_text(Cell *block, char *text) {
 	free(block->content.text);
 	block->content = (CellText){.text = text};
 	cell_changed(block);
-}
-
-/* Returns an error message or NULL. */
-static const char *cell_run_launch(const char *cmd) {
-	static char err[CELL_INPUT_MAX + 32];
-	char word[CELL_INPUT_MAX];
-
-	if (!cmd[strspn(cmd, " \t\n")])
-		return "nothing to launch";
-	/* a plain first word has to be a program; leave the rest to the shell */
-	size_t n = strspn(cmd, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-						   "0123456789_.+-/");
-	if (n && n < sizeof(word) && (!cmd[n] || cmd[n] == ' ')) {
-		g_strlcpy(word, cmd, n + 1);
-		char *path = g_find_program_in_path(word);
-		if (!path) {
-			snprintf(err, sizeof(err), "%s: not found", word);
-			return err;
-		}
-		g_free(path);
-	}
-	spawn_shell(&(Arg){.v = (char *)cmd});
-	return NULL;
 }
 
 /* May free the cell. */
@@ -118,6 +149,11 @@ static bool cell_run_type(Cell *cell, CellNode *n, const char *text) {
 		cell_say(cell, false, "typed");
 		return true;
 	}
+	if (target->term) {
+		cell_launch_type(target->term, text);
+		cell_say(cell, false, "typed");
+		return true;
+	}
 	char *all = g_strconcat(n->kind == CELL_TYPE ? target->content.text : "",
 							text, NULL);
 	cell_set_text(target, strdup(all));
@@ -136,6 +172,8 @@ static void cell_run_read(Cell *cell, CellNode *n) {
 		cell_read_selection(cell, source);
 	else if (source->client)
 		cell_ocr(cell, source, NULL);
+	else if (source->term)
+		n->value = cell_term_text(source, NULL);
 	else if (*source->content.text)
 		n->value = strdup(source->content.text);
 	else
@@ -191,7 +229,7 @@ static void cell_run_node(Cell *cell, CellNode *n) {
 		break;
 	case CELL_LAUNCH:
 		text = cell_join(n);
-		if ((err = cell_run_launch(text))) {
+		if ((err = cell_run_launch(cell, text))) {
 			cell_fail(cell, err);
 		} else {
 			n->value = strdup("");
@@ -200,6 +238,14 @@ static void cell_run_node(Cell *cell, CellNode *n) {
 		break;
 	case CELL_CAPTURE:
 		cell_capture(cell);
+		break;
+	case CELL_RECOVER:
+		if (cell_recover(cell)) {
+			n->value = strdup("");
+			cell_say(cell, false, "recovered");
+		} else {
+			cell_fail(cell, "no window was replaced here");
+		}
 		break;
 	case CELL_EXIT:
 		cell_run_exit(cell, n->cell);
@@ -265,6 +311,8 @@ static void cell_run(Cell *cell) {
 	cell->caret = strlen(cell->input);
 	if (!*cell->input || cell->program)
 		return;
+	cell_job_cancel(cell); /* a paste */
+	cell_remember(cell);
 	if ((cell->program = cell_parse(cell->input, &err)))
 		cell_step(cell);
 	else

@@ -1,7 +1,8 @@
 void client_actual_size(Client *c, int32_t *width, int32_t *height) {
 	*width = c->animation.current.width - 2 * (int32_t)c->bw;
 
-	*height = c->animation.current.height - 2 * (int32_t)c->bw;
+	*height =
+		c->animation.current.height - 2 * (int32_t)c->bw - cell_bar(c);
 }
 
 void set_rect_size(struct wlr_scene_rect *rect, int32_t width, int32_t height) {
@@ -275,6 +276,7 @@ void client_draw_shadow(Client *c) {
 
 	int32_t width, height;
 	client_actual_size(c, &width, &height);
+	height += cell_bar(c);
 
 	int32_t delta = shadows_size + (int32_t)c->bw - bwoffset;
 
@@ -355,6 +357,7 @@ void apply_border(Client *c) {
 		return;
 
 	bool hit_no_border = check_hit_no_border(c);
+	uint32_t old_bw = c->bw;
 	enum corner_location current_corner_location;
 	if (c->isfullscreen || (no_radius_when_single && c->mon &&
 							c->mon->visible_tiling_clients == 1)) {
@@ -368,18 +371,35 @@ void apply_border(Client *c) {
 		c->bw = 0;
 		c->fake_no_border = true;
 	} else if (hit_no_border && !smartgaps) {
-		wlr_scene_rect_set_size(c->border, 0, 0);
-		wlr_scene_node_set_position(&c->scene_surface->node, c->bw, c->bw);
+		/* only the title bar is left of it */
+		int32_t bar = cell_bar(c);
+		wlr_scene_rect_set_size(
+			c->border,
+			bar ? GEZERO(c->animation.current.width - 2 * (int32_t)c->bw) : 0,
+			bar);
+		wlr_scene_node_set_position(&c->border->node, c->bw, c->bw);
+		wlr_scene_rect_set_corner_radius(c->border, border_radius,
+										 current_corner_location &
+											 CORNER_LOCATION_TOP);
+		wlr_scene_rect_set_clipped_region(c->border, (struct clipped_region){0});
+		wlr_scene_node_set_position(&c->scene_surface->node, c->bw,
+									c->bw + bar);
 		c->fake_no_border = true;
 		return;
 	} else if (!c->isfullscreen && VISIBLEON(c, c->mon)) {
 		c->bw = c->isnoborder ? 0 : borderpx;
 		c->fake_no_border = false;
 	}
+	/* the size sent before did not know of the new border */
+	if (c->bw != old_bw)
+		c->configure_serial =
+			client_set_size(c, c->geom.width - 2 * c->bw,
+							c->geom.height - 2 * c->bw - cell_bar(c));
 
 	struct wlr_box clip_box = c->animation.current;
 	// 一但在GEZERO如果使用无符号，那么其他数据也会转换为无符号导致没有负数出错
 	int32_t bw = (int32_t)c->bw;
+	int32_t top = bw + cell_bar(c);
 
 	int32_t right_offset, bottom_offset, left_offset, top_offset;
 
@@ -401,10 +421,10 @@ void apply_border(Client *c) {
 	}
 
 	int32_t inner_surface_width = GEZERO(clip_box.width - 2 * bw);
-	int32_t inner_surface_height = GEZERO(clip_box.height - 2 * bw);
+	int32_t inner_surface_height = GEZERO(clip_box.height - bw - top);
 
 	int32_t inner_surface_x = GEZERO(bw - left_offset);
-	int32_t inner_surface_y = GEZERO(bw - top_offset);
+	int32_t inner_surface_y = GEZERO(top - top_offset);
 
 	int32_t rect_x = left_offset;
 	int32_t rect_y = top_offset;
@@ -418,9 +438,8 @@ void apply_border(Client *c) {
 		inner_surface_width =
 			inner_surface_width - left_offset + (int32_t)c->bw;
 
-	if (top_offset > c->bw)
-		inner_surface_height =
-			inner_surface_height - top_offset + (int32_t)c->bw;
+	if (top_offset > top)
+		inner_surface_height = inner_surface_height - top_offset + top;
 
 	if (right_offset > 0) {
 		inner_surface_width =
@@ -439,7 +458,7 @@ void apply_border(Client *c) {
 		.corners = current_corner_location,
 	};
 
-	wlr_scene_node_set_position(&c->scene_surface->node, c->bw, c->bw);
+	wlr_scene_node_set_position(&c->scene_surface->node, bw, top);
 	wlr_scene_rect_set_size(c->border, rect_width, rect_height);
 	wlr_scene_node_set_position(&c->border->node, rect_x, rect_y);
 	wlr_scene_rect_set_corner_radius(c->border, border_radius,
@@ -484,7 +503,7 @@ struct ivec2 clip_to_hide(Client *c, struct wlr_box *clip_box) {
 		}
 
 		if (top_out_offset > 0) {
-			offsety = GEZERO(top_out_offset - bw);
+			offsety = GEZERO(top_out_offset - bw - cell_bar(c));
 			clip_box->y = clip_box->y + offsety;
 			clip_box->height = clip_box->height - offsety;
 		} else if (bottom_out_offset > 0) {
@@ -948,7 +967,8 @@ void resize(Client *c, struct wlr_box geo, int32_t interact) {
 		is_infinite_layout(c->mon)) {
 		c->geom = geo;
 		c->geom.width = MAX(1 + 2 * (int32_t)c->bw, c->geom.width);
-		c->geom.height = MAX(1 + 2 * (int32_t)c->bw, c->geom.height);
+		c->geom.height =
+			MAX(1 + 2 * (int32_t)c->bw + cell_bar(c), c->geom.height);
 	} else { // 这里会限制不允许窗口划出屏幕
 		c->geom = geo;
 		applybounds(
@@ -1000,7 +1020,7 @@ void resize(Client *c, struct wlr_box geo, int32_t interact) {
 
 	// c->geom 是真实的窗口大小和位置，跟过度的动画无关，用于计算布局
 	c->configure_serial = client_set_size(c, c->geom.width - 2 * c->bw,
-										  c->geom.height - 2 * c->bw);
+										  c->geom.height - 2 * c->bw - cell_bar(c));
 
 	if (c == grabc) {
 		c->animation.running = false;
@@ -1025,6 +1045,10 @@ void resize(Client *c, struct wlr_box geo, int32_t interact) {
 
 	if (c->swallowedby && c->animation.action == OPEN) {
 		c->animainit_geom = c->swallowedby->animation.current;
+	}
+
+	if (c->is_pending_open_animation && c->grow_from.width > 0) {
+		c->animainit_geom = c->grow_from;
 	}
 
 	if (c->swallowing) {

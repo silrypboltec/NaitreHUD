@@ -14,6 +14,8 @@ enum CellStage {
 	CELL_STAGE_SHELL,
 	CELL_STAGE_SAVE,
 	CELL_STAGE_SELECTION,
+	CELL_STAGE_PASTE,		/* clipboard for the prompt */
+	CELL_STAGE_PASTE_TERM, /* and for the terminal */
 };
 
 struct CellJob {
@@ -26,6 +28,7 @@ struct CellJob {
 };
 
 static void cell_resume(Cell *cell, const char *text);
+static void cell_pasted(Cell *cell, char *text, bool term);
 
 /* Anonymous file in memory, or -1. */
 static int32_t cell_memory_file(void) {
@@ -76,13 +79,7 @@ static void cell_grab_surface(struct wlr_surface *s, int32_t sx, int32_t sy,
 
 /* The unfiltered contents of a cell in full resolution, or NULL.
  * *scale is the number of pixels per unit of its unzoomed size. */
-static cairo_surface_t *cell_image(Cell *cell, double *scale) {
-	Client *c = cell->client;
-	if (!c) {
-		*scale = cell->view.scale * cell->view.zoom;
-		return cell->image ? cairo_surface_reference(cell->image) : NULL;
-	}
-
+static cairo_surface_t *cell_client_image(Client *c, double *scale) {
 	struct wlr_surface *s = client_surface(c);
 	struct wlr_texture *t = wlr_surface_get_texture(s);
 	struct wlr_box g;
@@ -92,7 +89,7 @@ static cairo_surface_t *cell_image(Cell *cell, double *scale) {
 	if (client_is_x11(c)) /* positions on the screen, not in the surface */
 		g.x = g.y = 0;
 	int32_t w = MIN(g.width, c->geom.width - 2 * (int32_t)c->bw);
-	int32_t h = MIN(g.height, c->geom.height - 2 * (int32_t)c->bw);
+	int32_t h = MIN(g.height, c->geom.height - 2 * (int32_t)c->bw - cell_bar(c));
 	if (w <= 0 || h <= 0)
 		return NULL;
 
@@ -110,6 +107,13 @@ static cairo_surface_t *cell_image(Cell *cell, double *scale) {
 		return NULL;
 	}
 	return img;
+}
+
+static cairo_surface_t *cell_image(Cell *cell, double *scale) {
+	if (cell->client)
+		return cell_client_image(cell->client, scale);
+	*scale = cell->view.scale * cell->view.zoom;
+	return cell->image ? cairo_surface_reference(cell->image) : NULL;
 }
 
 /* A region of a cell as a PGM image in a memory file, or -1. Enlarged and
@@ -248,6 +252,8 @@ static void cell_job_finish(CellJob *job) {
 			cell_fail(cell, "no text found");
 		else
 			cell_resume(cell, text);
+	} else if (stage == CELL_STAGE_PASTE || stage == CELL_STAGE_PASTE_TERM) {
+		cell_pasted(cell, text, stage == CELL_STAGE_PASTE_TERM);
 	} else if (stage == CELL_STAGE_SELECTION) {
 		if (*text)
 			cell_resume(cell, text);
@@ -301,7 +307,8 @@ static void cell_job_watch(Cell *cell, enum CellStage stage, pid_t pid,
 	job->source = wl_event_loop_add_fd(event_loop, fd, WL_EVENT_READABLE,
 									   cell_job_output, job);
 	cell->job = job;
-	cell_say(cell, false, "working... (Escape cancels)");
+	if (stage < CELL_STAGE_PASTE)
+		cell_say(cell, false, "working... (Escape cancels)");
 }
 
 /* Forks. Returns 0 in the child, with input and output connected, and 1 in the
@@ -387,38 +394,65 @@ static void cell_shell(Cell *cell, const char *command, const char *text) {
 	_exit(127);
 }
 
-/* Asks the application for the text selected in the window. */
-static void cell_read_selection(Cell *cell, Cell *source) {
+/* The best type of text on offer, or NULL. */
+static const char *cell_text_type(struct wl_array *types) {
 	static const char *const wanted[] = {"text/plain;charset=utf-8",
 										 "UTF8_STRING", "text/plain", "STRING"};
-	struct wlr_primary_selection_source *sel = seat->primary_selection_source;
-	const char *mime = NULL;
-	int32_t fds[2];
 	char **offer;
+	for (size_t i = 0; i < LENGTH(wanted); i++) {
+		wl_array_for_each(offer, types) {
+			if (!strcmp(*offer, wanted[i]))
+				return wanted[i];
+		}
+	}
+	return NULL;
+}
+
+/* Starts a job that reads what a client writes to the returned pipe, or fails
+ * the cell and returns -1. */
+static int32_t cell_job_pipe(Cell *cell, enum CellStage stage) {
+	int32_t fds[2];
+	if (pipe(fds) != 0) {
+		cell_fail(cell, strerror(errno));
+		return -1;
+	}
+	fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+	fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+	fcntl(fds[0], F_SETFL, O_NONBLOCK);
+	cell_job_watch(cell, stage, 0, fds[0], -1);
+	return fds[1];
+}
+
+/* Asks the application for the text selected in the window. */
+static void cell_read_selection(Cell *cell, Cell *source) {
+	struct wlr_primary_selection_source *sel = seat->primary_selection_source;
+	const char *mime = sel ? cell_text_type(&sel->mime_types) : NULL;
+	int32_t fd;
 
 	if (!source->client) {
 		cell_fail(cell, "only windows have a selection");
 		return;
 	}
-	for (size_t i = 0; sel && !mime && i < LENGTH(wanted); i++) {
-		wl_array_for_each(offer, &sel->mime_types) {
-			if (!strcmp(*offer, wanted[i]))
-				mime = wanted[i];
-		}
-	}
-	if (!mime || source->id != cell_selection_owner) {
+	if (!mime || source->client->ipc_id != cell_selection_owner) {
 		cell_fail(cell, "nothing is selected in this window");
 		return;
 	}
-	if (pipe(fds) != 0) {
-		cell_fail(cell, strerror(errno));
+	if ((fd = cell_job_pipe(cell, CELL_STAGE_SELECTION)) >= 0)
+		wlr_primary_selection_source_send(sel, mime, fd); /* closes it */
+}
+
+/* Asks for the text in the clipboard. */
+static void cell_paste(Cell *cell, bool term) {
+	struct wlr_data_source *sel = seat->selection_source;
+	const char *mime = sel ? cell_text_type(&sel->mime_types) : NULL;
+	int32_t fd;
+
+	if (!mime || cell->program)
 		return;
-	}
-	fcntl(fds[0], F_SETFD, FD_CLOEXEC);
-	fcntl(fds[1], F_SETFD, FD_CLOEXEC);
-	fcntl(fds[0], F_SETFL, O_NONBLOCK);
-	cell_job_watch(cell, CELL_STAGE_SELECTION, 0, fds[0], -1);
-	wlr_primary_selection_source_send(sel, mime, fds[1]); /* closes it */
+	cell_job_cancel(cell);
+	fd = cell_job_pipe(cell, term ? CELL_STAGE_PASTE_TERM : CELL_STAGE_PASTE);
+	if (fd >= 0)
+		wlr_data_source_send(sel, mime, fd); /* closes it */
 }
 
 /* ~/<application>-<date>-<32 random symbols>.png */

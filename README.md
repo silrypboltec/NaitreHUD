@@ -175,6 +175,18 @@ bind=Alt,t,toggle_cell_prompt
 
 While the prompts are visible, the keyboard goes to the prompt of the focused window. Click into a window (or press `Escape` in an empty prompt) to type into the window itself, and click a prompt to use it again. The colors follow `focuscolor` and `bordercolor`. Windows are numbered in the order they were opened, across all workspaces, and closing one closes the gap in the numbering.
 
+By default the prompt floats over the contents of the window. With
+```
+cell_swallows_window=1
+```
+it becomes the title bar instead: part of the window's border, above the contents. In fullscreen there is no title bar, and the prompt only shows up while you type in it.
+
+### Keys
+- `Up`/`Down` - Go back and forth through everything entered before, in any prompt.
+- `Tab` - Accept the highlighted suggestion. `Shift+Tab` highlights the next one, and `Tab` in an empty prompt lists all commands.
+- `Ctrl+C`/`Ctrl+V` - Copy the output next to the prompt, or the typed text if there is none, and paste.
+- `Escape` - Stop a running command, or leave an empty prompt.
+
 ### Commands
 Every command has the form `name(arguments)`, and commands that give text can be used as arguments of others.
 1. `calc(1+1*(4*5))` - Calculate. Supports `+ - * / %`, decimals and parentheses. Commands inside are replaced by their text: `calc(stdin * 2)`.
@@ -193,15 +205,18 @@ pipe(1, !(tr '[:lower:]' '[:upper:]'))
 pipe(!(ls ~), !(sort -r), !(head), 2)
 type(2, pipe(read(1), !(grep -E "SKILL"), !(awk '{print $2}')))
 ```
-7. `launch(!(firefox --private-window))` - Start any program.
+7. `launch(!(firefox --private-window))` - Start any program inside the cell (see below).
 8. `filter(invert)` - Recolor the window: `monochrome`, `invert`, `red`, `green` or `blue`. Repeating the command restores the original colors.
 9. `capture` - Save a screenshot of the window's contents to `$HOME` as `<application>-<date>-<random id>.png`. An active filter is included.
-10. `exit` - Close the window. `exit(2)` closes cell 2.
+10. `recover` - Bring back the window that `launch` replaced. Repeating it goes through all of them in order.
+11. `exit` - Close the window. `exit(2)` closes cell 2.
 
 A running command is stopped with `Escape`. Output is limited to 1 MiB. Inside `pipe` and `launch`, `"command"` is the same as `!(command)`.
 
-### Completion
-Matching commands, filters and programs are listed while typing. `Tab` accepts the highlighted one, `Up`/`Down` change the highlight, and `Tab` in an empty prompt lists all commands.
+### Launching Inside a Cell
+- From a prompt without a window, the new window grows out of the prompt and takes over its number.
+- From the prompt of a window, the new window replaces it. The old one keeps running and is shown as a small gray preview, which can be dragged around. `recover` swaps them, and closing the new window brings the old one back.
+- Interactive programs without a window, such as `launch(!(fish))` or `launch(!(vim))`, open as a terminal block of 80x24 characters. Click into it to type, and use `Ctrl+Shift+C`/`Ctrl+Shift+V` to copy and paste. Its prompt takes the usual commands, and the mouse wheel scrolls back.
 
 ### Prompts Without a Window
 ```

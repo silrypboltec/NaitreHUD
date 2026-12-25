@@ -17,7 +17,9 @@
 #include <wlr/render/wlr_texture.h>
 
 #define CELL_INPUT_MAX 1024
-#define CELL_HINTS 14
+#define CELL_HINTS 15
+#define CELL_CTRL_C 0x03
+#define CELL_CTRL_V 0x16
 
 enum CellFilter {
 	CELL_FILTER_NONE,
@@ -36,7 +38,9 @@ typedef struct {
 /* Everything a cell's picture depends on besides its text. */
 typedef struct {
 	int32_t number, maxw, radius;
+	int32_t bar; /* height when painted as a title bar */
 	bool active, selected, prompt;
+	bool typing; /* the terminal has the keys */
 	double zoom, scale;
 	float color[4];
 } CellView;
@@ -44,8 +48,9 @@ typedef struct {
 /* Unscaled sizes of a painted cell. */
 typedef struct {
 	int32_t w, h;
-	int32_t bar;  /* bottom of the title row */
-	int32_t body; /* top of the text */
+	int32_t bar;   /* bottom of the title row */
+	int32_t body;  /* top of the text */
+	int32_t field; /* left of the input */
 } CellSize;
 
 typedef struct {
@@ -57,6 +62,15 @@ typedef struct {
 
 typedef struct Cell Cell;
 typedef struct CellJob CellJob;
+typedef struct CellLaunch CellLaunch;
+
+/* A window out of sight, because another one was launched in its cell. */
+typedef struct {
+	struct wl_list link; /* Cell::stowed */
+	Client *client;
+	cairo_surface_t *image; /* small and gray, or NULL */
+	enum CellFilter filter;
+} CellStowed;
 
 struct Cell {
 	struct wl_list link; /* cells */
@@ -89,9 +103,18 @@ struct Cell {
 	float dash_look[6]; /* color, angle and scale of it */
 	enum CellFilter filter;
 	struct wl_list filtered; /* CellFiltered */
+	size_t past;			 /* steps back in the history */
+	char *draft;			 /* input before the first of them */
+
+	/* windows only */
+	struct wl_list stowed; /* CellStowed, the last one comes back first */
+	struct wlr_scene_buffer *preview;
+	double preview_look; /* scale it was painted for, 0 to repaint */
+	double px, py; /* how far the preview was moved */
 
 	/* blocks only */
-	bool standalone; /* has a prompt even while they are toggled off */
+	bool standalone; /* has a prompt even while they are toggled off; kept by
+						a window opened from it */
 	CellText content;
 	bool collapsed;
 	uint32_t parent; /* cell it is attached below, 0 once moved */
@@ -99,7 +122,13 @@ struct Cell {
 	uint32_t tags;
 	double x, y; /* canvas position */
 	cairo_surface_t *image;
+	CellLaunch *term; /* interactive program shown in it, see launch.h */
+	bool fit;		  /* move it onto the screen once its size is known */
+	bool temporary;	  /* made for the program, and closed with it */
 };
+
+/* Of a line of text in a cell. */
+static int32_t cell_line_height(void);
 
 static struct wl_list cells = {.prev = &cells, .next = &cells};
 static bool cell_prompt_on = false;
@@ -108,14 +137,33 @@ static Cell *cell_block_focus = NULL; /* else the focused window is meant */
 static uint32_t cell_selection_owner; /* window text was last selected in */
 
 static void cell_job_cancel(Cell *cell);
+static void cell_launch_end(CellLaunch *l);
+static void cell_term_scroll(CellLaunch *l, double lines);
 static void cell_unlink(Cell *cell);
+static void cell_center_block(Cell *b);
 static bool cell_is_selecting(Cell *cell);
 static void cell_pointer_forget(Cell *cell);
 static void cell_filter_clear(Cell *cell);
 
 static bool cell_has_number(Client *c) {
-	return c->mon && !c->iskilling && !c->swallowedby &&
+	return c->mon && !c->iskilling && !c->swallowing &&
 		   !client_is_unmanaged(c) && client_surface(c)->mapped;
+}
+
+/* Whether its prompt is shown. */
+static bool cell_prompting(Cell *cell) {
+	return cell_prompt_on || (cell && cell->standalone);
+}
+
+/* Height of the title bar between the top border and the window, or 0. */
+static int32_t cell_bar(Client *c) {
+	static int32_t height;
+	if (!cell_swallows_window || c->isfullscreen || !cell_prompting(c->cell) ||
+		client_is_unmanaged(c) || client_is_x11_popup(c))
+		return 0;
+	if (!height)
+		height = cell_line_height() + 8;
+	return height;
 }
 
 /* Program name ("brave", "gnome-text-editor"), or the app id when the program
@@ -161,6 +209,7 @@ static Cell *cell_create(struct wlr_scene_tree *parent, uint32_t id) {
 	cell->prompt = wlr_scene_buffer_create(cell->tree, NULL);
 	cell->dirty = true;
 	wl_list_init(&cell->filtered);
+	wl_list_init(&cell->stowed);
 	wl_list_insert(cells.prev, &cell->link);
 	return cell;
 }
@@ -190,6 +239,7 @@ static void cell_hide(Cell *cell) {
 	wlr_scene_node_destroy(&cell->tree->node);
 	cell->tree = NULL;
 	cell->hints = NULL;
+	cell->preview = NULL;
 }
 
 /* Ends the running command. */
@@ -207,6 +257,8 @@ static void cell_free(Cell *cell) {
 	cell_unlink(cell);
 	cell_filter_clear(cell);
 	cell_drop_box(cell);
+	if (cell->term)
+		cell_launch_end(cell->term);
 	if (cell_block_focus == cell)
 		cell_block_focus = NULL;
 	if (cell->client)
@@ -218,6 +270,7 @@ static void cell_free(Cell *cell) {
 	wl_list_remove(&cell->link);
 	free(cell->content.text);
 	free(cell->piped);
+	g_free(cell->draft);
 	free(cell);
 }
 
@@ -237,16 +290,16 @@ static void cell_fail(Cell *cell, const char *msg) {
 	cell_say(cell, true, msg);
 }
 
-/* Whether its prompt is shown. */
-static bool cell_prompting(Cell *cell) {
-	return cell_prompt_on || cell->standalone;
-}
-
 /* The cell that is selected, whether or not its prompt has the keys. */
 static bool cell_selected(Cell *cell) {
 	return cell_block_focus ? cell_block_focus == cell
 							: cell->client && selmon &&
 								  selmon->sel == cell->client;
+}
+
+/* A cell keeps its id when another window takes its place. */
+static uint32_t cell_client_id(Client *c) {
+	return c->cell ? c->cell->id : c->ipc_id;
 }
 
 /* Numbers are derived from the opening order, so closing a cell never leaves
@@ -256,7 +309,7 @@ static int32_t cell_number(uint32_t id) {
 	Cell *b;
 	int32_t n = 1;
 	wl_list_for_each(c, &clients, link) {
-		if (cell_has_number(c) && c->ipc_id < id)
+		if (cell_has_number(c) && cell_client_id(c) < id)
 			n++;
 	}
 	wl_list_for_each(b, &cells, link) {
@@ -270,7 +323,7 @@ static Cell *cell_by_number(long number) {
 	Client *c;
 	Cell *b;
 	wl_list_for_each(c, &clients, link) {
-		if (cell_has_number(c) && cell_number(c->ipc_id) == number)
+		if (cell_has_number(c) && cell_number(cell_client_id(c)) == number)
 			return cell_get(c);
 	}
 	wl_list_for_each(b, &cells, link) {
@@ -310,10 +363,11 @@ static struct wlr_box cell_screen_box(Cell *cell) {
 								(int32_t)round(cell->size.w * z),
 								(int32_t)round(cell->size.h * z)};
 	int32_t bw = (int32_t)round(c->bw * z);
+	int32_t bar = (int32_t)round(cell_bar(c) * z);
 	return (struct wlr_box){
-		c->scene->node.x + bw, c->scene->node.y + bw,
+		c->scene->node.x + bw, c->scene->node.y + bw + bar,
 		(int32_t)round(c->animation.current.width * z) - 2 * bw,
-		(int32_t)round(c->animation.current.height * z) - 2 * bw};
+		(int32_t)round(c->animation.current.height * z) - 2 * bw - bar};
 }
 
 /* The cell a command names, 0 being the one it runs in. Fails it if there is

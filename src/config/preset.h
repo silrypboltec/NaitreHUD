@@ -161,6 +161,7 @@ int32_t middle_button_emulation = 0;
 int32_t single_scratchpad = 1;
 int32_t edge_scroller_pointer_focus = 1;
 int32_t stacker_loop = 0;
+int32_t cell_swallows_window = 0; /* prompts are title bars */
 
 /* You can choose between:
 LIBINPUT_CONFIG_SCROLL_NO_SCROLL

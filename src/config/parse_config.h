@@ -208,6 +208,7 @@ typedef struct {
 	int32_t scroller_prefer_center;
 	int32_t edge_scroller_pointer_focus;
 	int32_t stacker_loop;
+	int32_t cell_swallows_window;
 	int32_t focus_cross_monitor;
 	int32_t exchange_cross_monitor;
 	int32_t scratchpad_cross_monitor;
@@ -1258,6 +1259,8 @@ void parse_option(Config *config, char *key, char *value) {
 		} else {
 			config->stacker_loop = 0;
 		}
+	} else if (strcmp(key, "cell_swallows_window") == 0) {
+		config->cell_swallows_window = atoi(value);
 	} else if (strcmp(key, "focus_cross_monitor") == 0) {
 		config->focus_cross_monitor = atoi(value);
 	} else if (strcmp(key, "exchange_cross_monitor") == 0) {
@@ -2847,6 +2850,7 @@ void override_config(void) {
 		CLAMP_FLOAT(config.scratchpad_height_ratio, 0.1f, 1.0f);
 	borderpx = CLAMP_INT(config.borderpx, 0, 200);
 	smartgaps = CLAMP_INT(config.smartgaps, 0, 1);
+	cell_swallows_window = CLAMP_INT(config.cell_swallows_window, 0, 1);
 
 	blur = CLAMP_INT(config.blur, 0, 1);
 	blur_layer = CLAMP_INT(config.blur_layer, 0, 1);
@@ -2959,6 +2963,7 @@ void set_value_default() {
 	config.scroller_prefer_center = scroller_prefer_center;
 	config.edge_scroller_pointer_focus = edge_scroller_pointer_focus;
 	config.stacker_loop = stacker_loop;
+	config.cell_swallows_window = cell_swallows_window;
 	config.focus_cross_monitor = focus_cross_monitor;
 	config.exchange_cross_monitor = exchange_cross_monitor;
 	config.scratchpad_cross_monitor = scratchpad_cross_monitor;
@@ -3387,6 +3392,7 @@ void reset_option(void) {
 
 	reapply_cursor_style();
 	reapply_border();
+	cell_bars_changed();
 	reapply_keyboard();
 	reapply_pointer();
 	reapply_master();

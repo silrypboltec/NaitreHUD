@@ -20,6 +20,8 @@ typedef struct {
 	const char *title, *button, *input, *text;
 	int32_t caret;	   /* byte offset into input, -1 for none */
 	int32_t highlight; /* line of text, -1 for none */
+	PangoAttrList *attrs; /* set for a terminal, whose lines are never cut */
+	int32_t cols, col, row; /* of a terminal and its cursor, row -1 for none */
 	int32_t minw, maxw;
 	bool failed;
 	enum CellFilter filter;
@@ -65,16 +67,15 @@ static void cell_rounded(cairo_t *cr, double x, double y, double w, double h,
 }
 
 /* The dark, outlined inset behind the input and the text. Clips to it. */
-static void cell_inset(cairo_t *cr, double y, double w, double h,
+static void cell_inset(cairo_t *cr, double x, double y, double w, double h,
 					   double radius) {
-	double x = CELL_BORDER + 3;
-	cell_rounded(cr, x + 0.5, y + 0.5, w - 2 * x - 1, h - 1, radius - 4);
+	cell_rounded(cr, x + 0.5, y + 0.5, w - 1, h - 1, radius - 4);
 	cairo_set_source_rgba(cr, 0.07, 0.08, 0.06, 0.9);
 	cairo_fill_preserve(cr);
 	cairo_set_source_rgb(cr, 0, 0, 0);
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
-	cairo_rectangle(cr, x + 2, y, MAX(0, w - 2 * x - 4), h);
+	cairo_rectangle(cr, x + 2, y, MAX(0, w - 4), h);
 	cairo_clip(cr);
 }
 
@@ -87,17 +88,80 @@ static PangoLayout *cell_layout(PangoContext *ctx, PangoFontDescription *font,
 	return l;
 }
 
+static PangoFontDescription *cell_font(void) {
+	PangoFontDescription *font = pango_font_description_from_string(CELL_FONT);
+	pango_font_description_set_absolute_size(font, CELL_FONT_PX * PANGO_SCALE);
+	return font;
+}
+
+static int32_t cell_line_height(void) {
+	PangoContext *ctx =
+		pango_font_map_create_context(pango_cairo_font_map_get_default());
+	PangoFontDescription *font = cell_font();
+	int32_t w, h;
+	g_object_unref(cell_layout(ctx, font, NULL, &w, &h));
+	pango_font_description_free(font);
+	g_object_unref(ctx);
+	return h;
+}
+
+/* The cursor of a prompt or terminal; hollow while the keys go elsewhere. */
+static void cell_paint_cursor(cairo_t *cr, double x, double y, double w,
+							  double h, bool active) {
+	if (active) {
+		cairo_rectangle(cr, x, y, w, h);
+		cairo_fill(cr);
+	} else {
+		cairo_set_line_width(cr, 1);
+		cairo_rectangle(cr, x + 0.5, y + 1.5, h * 0.45, h - 3);
+		cairo_stroke(cr);
+	}
+}
+
+/* The input line, in a field with its top left corner at x, y. */
+static void cell_paint_input(cairo_t *cr, const CellPaint *p,
+							 PangoLayout *input, double x, double y, double w,
+							 double h, int32_t lh) {
+	const CellView *v = p->view;
+	const float *col = v->color;
+	double ty = y + (h - lh) / 2, scroll = 0;
+	double pad = v->bar ? 8 : 3; /* the corners of a title bar are round */
+	PangoRectangle caret = {0};
+
+	cairo_save(cr);
+	cell_inset(cr, x, y, w, h, v->radius);
+	pango_layout_set_single_paragraph_mode(input, true);
+	if (p->caret >= 0) {
+		pango_layout_index_to_pos(input, p->caret, &caret);
+		scroll = MAX(0, pango_units_to_double(caret.x) + 2 * pad - w);
+	}
+	if (p->failed)
+		cairo_set_source_rgb(cr, 1, 0.5, 0.45);
+	else
+		cairo_set_source_rgba(cr, 0.95, 0.95, 0.9, v->selected ? 1 : 0.75);
+	cairo_move_to(cr, x + pad - scroll, ty);
+	pango_cairo_show_layout(cr, input);
+	if (p->caret >= 0) {
+		cairo_set_source_rgb(cr, col[0], col[1], col[2]);
+		cell_paint_cursor(cr,
+						  x + pad - scroll + pango_units_to_double(caret.x),
+						  ty, 1.5, lh, v->active);
+	}
+	cairo_restore(cr);
+}
+
 static CellSize cell_paint(struct wlr_scene_buffer *node, const CellPaint *p) {
 	const CellView *v = p->view;
 	PangoContext *ctx =
 		pango_font_map_create_context(pango_cairo_font_map_get_default());
-	PangoFontDescription *font = pango_font_description_from_string(CELL_FONT);
-	pango_font_description_set_absolute_size(font, CELL_FONT_PX * PANGO_SCALE);
+	PangoFontDescription *font = cell_font();
 	int32_t tw, bw, iw, cw, lh, th, unused, edge = CELL_BORDER + CELL_PAD;
 	PangoLayout *title = cell_layout(ctx, font, p->title, &tw, &lh);
 	PangoLayout *button = cell_layout(ctx, font, p->button, &bw, &unused);
 	PangoLayout *input = cell_layout(ctx, font, p->input, &iw, &unused);
 	PangoLayout *text = cell_layout(ctx, font, p->text, &cw, &th);
+	if (p->attrs)
+		pango_layout_set_attributes(text, p->attrs);
 
 	CellSize s = {0};
 	bw = p->button ? bw + CELL_PAD : 0;
@@ -114,6 +178,16 @@ static CellSize cell_paint(struct wlr_scene_buffer *node, const CellPaint *p) {
 	if (p->text)
 		s.h += th + CELL_PAD + 1;
 	s.h += CELL_BORDER + 3;
+	s.field = CELL_BORDER + 3;
+	if (v->bar) { /* a single row; the window's border is the background */
+		s.w = p->maxw;
+		s.h = s.bar = s.body = v->bar;
+		edge = MAX(CELL_PAD, v->radius / 2);
+		inner = p->input ? MIN(tw, s.w * 45 / 100) : s.w - 2 * edge;
+		inner = MAX(1, inner);
+		s.field = edge + inner + CELL_PAD;
+	}
+	double title_y = v->bar ? (s.h - lh) / 2.0 : CELL_BORDER + 3;
 
 	double r = v->scale * v->zoom, bar = v->selected ? 0.9 : 0.75;
 	const float *col = v->color;
@@ -128,13 +202,16 @@ static CellSize cell_paint(struct wlr_scene_buffer *node, const CellPaint *p) {
 	pango_cairo_update_layout(cr, text);
 
 	/* frame and title row */
-	cell_rounded(cr, CELL_BORDER / 2.0, CELL_BORDER / 2.0, s.w - CELL_BORDER,
-				 s.h - CELL_BORDER, v->radius);
-	cairo_set_source_rgba(cr, col[0] * bar, col[1] * bar, col[2] * bar, 0.88);
-	cairo_fill_preserve(cr);
-	cairo_set_source_rgb(cr, col[0], col[1], col[2]);
-	cairo_set_line_width(cr, CELL_BORDER);
-	cairo_stroke(cr);
+	if (!v->bar) {
+		cell_rounded(cr, CELL_BORDER / 2.0, CELL_BORDER / 2.0,
+					 s.w - CELL_BORDER, s.h - CELL_BORDER, v->radius);
+		cairo_set_source_rgba(cr, col[0] * bar, col[1] * bar, col[2] * bar,
+							  0.88);
+		cairo_fill_preserve(cr);
+		cairo_set_source_rgb(cr, col[0], col[1], col[2]);
+		cairo_set_line_width(cr, CELL_BORDER);
+		cairo_stroke(cr);
+	}
 	double ink =
 		col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11 > 0.45 ? 0.05 : 0.95;
 	cairo_set_source_rgba(cr, ink, ink, ink, v->selected ? 1 : 0.8);
@@ -142,7 +219,7 @@ static CellSize cell_paint(struct wlr_scene_buffer *node, const CellPaint *p) {
 		pango_layout_set_single_paragraph_mode(title, true);
 		pango_layout_set_ellipsize(title, PANGO_ELLIPSIZE_END);
 		pango_layout_set_width(title, MAX(1, inner - bw) * PANGO_SCALE);
-		cairo_move_to(cr, edge, CELL_BORDER + 3);
+		cairo_move_to(cr, edge, title_y);
 		pango_cairo_show_layout(cr, title);
 	}
 	if (p->button) {
@@ -150,39 +227,15 @@ static CellSize cell_paint(struct wlr_scene_buffer *node, const CellPaint *p) {
 		pango_cairo_show_layout(cr, button);
 	}
 
-	if (p->input) {
-		cairo_save(cr);
-		cell_inset(cr, s.bar, s.w, lh + CELL_PAD + 1, v->radius);
-		pango_layout_set_single_paragraph_mode(input, true);
-		double ty = s.bar + CELL_PAD / 2 + 0.5, scroll = 0;
-		PangoRectangle caret = {0};
-		if (p->caret >= 0) {
-			pango_layout_index_to_pos(input, p->caret, &caret);
-			scroll = MAX(0, pango_units_to_double(caret.x) + 2 * edge - s.w);
-		}
-		if (p->failed)
-			cairo_set_source_rgb(cr, 1, 0.5, 0.45);
-		else
-			cairo_set_source_rgba(cr, 0.95, 0.95, 0.9, v->selected ? 1 : 0.75);
-		cairo_move_to(cr, edge - scroll, ty);
-		pango_cairo_show_layout(cr, input);
-		if (p->caret >= 0) {
-			double cx = edge - scroll + pango_units_to_double(caret.x);
-			cairo_set_source_rgb(cr, col[0], col[1], col[2]);
-			if (v->active) {
-				cairo_rectangle(cr, cx, ty, 1.5, lh);
-				cairo_fill(cr);
-			} else { /* hollow while the keys go elsewhere */
-				cairo_rectangle(cr, cx + 0.5, ty + 1.5, lh * 0.45, lh - 3);
-				cairo_stroke(cr);
-			}
-		}
-		cairo_restore(cr);
-	}
+	if (p->input)
+		cell_paint_input(cr, p, input, s.field, v->bar ? 2 : s.bar,
+						 s.w - s.field - (v->bar ? edge : s.field),
+						 v->bar ? s.h - 4 : lh + CELL_PAD + 1, lh);
 
 	if (p->text) {
 		cairo_save(cr);
-		cell_inset(cr, s.body, s.w, th + CELL_PAD + 1, v->radius);
+		cell_inset(cr, s.field, s.body, s.w - 2 * s.field, th + CELL_PAD + 1,
+				   v->radius);
 		if (p->highlight >= 0) {
 			cairo_set_source_rgba(cr, col[0], col[1], col[2], 0.35);
 			cairo_rectangle(cr, 0, s.body + CELL_PAD / 2 + p->highlight * lh,
@@ -190,11 +243,19 @@ static CellSize cell_paint(struct wlr_scene_buffer *node, const CellPaint *p) {
 			cairo_fill(cr);
 		}
 		/* with an ellipsis, every line stays on one row */
-		pango_layout_set_ellipsize(text, PANGO_ELLIPSIZE_END);
-		pango_layout_set_width(text, inner * PANGO_SCALE);
+		if (!p->attrs) {
+			pango_layout_set_ellipsize(text, PANGO_ELLIPSIZE_END);
+			pango_layout_set_width(text, inner * PANGO_SCALE);
+		}
 		cairo_set_source_rgba(cr, 0.95, 0.95, 0.9, v->selected ? 1 : 0.75);
 		cairo_move_to(cr, edge, s.body + CELL_PAD / 2 + 0.5);
 		pango_cairo_show_layout(cr, text);
+		if (p->attrs && p->row >= 0) {
+			cairo_set_source_rgba(cr, 0.95, 0.95, 0.9, 0.6);
+			cell_paint_cursor(cr, edge + (double)cw / p->cols * p->col,
+							  s.body + CELL_PAD / 2 + 0.5 + p->row * lh,
+							  (double)cw / p->cols, lh, v->typing);
+		}
 		cairo_restore(cr);
 	}
 
@@ -338,6 +399,8 @@ static void cell_draw_hints(Cell *cell) {
 		g_string_append_printf(text, "%s%-*s%s", i ? "\n" : "",
 							   *h.help[i] ? 12 : 0, h.text[i], h.help[i]);
 	cell->hint = MIN(cell->hint, h.count - 1);
+	CellView look = cell->view;
+	look.bar = 0;
 	if (!cell->hints)
 		cell->hints = wlr_scene_buffer_create(cell->tree, NULL);
 	wlr_scene_node_raise_to_top(&cell->hints->node);
@@ -346,15 +409,21 @@ static void cell_draw_hints(Cell *cell) {
 										 .highlight = cell->hint,
 										 .minw = 120,
 										 .maxw = CELL_TEXT_W,
-										 .view = &cell->view});
+										 .view = &look});
 	/* below the input line */
 	wlr_scene_node_set_position(
-		&cell->hints->node, (int32_t)(CELL_PAD * cell->view.zoom),
+		&cell->hints->node,
+		(int32_t)((cell->view.bar ? cell->size.field : CELL_PAD) *
+				  cell->view.zoom),
 		(int32_t)round((cell->size.body + 2) * cell->view.zoom));
 	g_string_free(text, true);
 }
 
 /* ---- cells ---- */
+
+static char *cell_term_text(Cell *cell, CellPaint *p);
+static void cell_draw_preview(Cell *cell, int32_t x, int32_t y, int32_t w,
+							  int32_t h);
 
 /* Repaints the cell if v or its text changed. */
 static void cell_draw_contents(Cell *cell, CellView *v) {
@@ -363,18 +432,27 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 	v->selected = cell_selected(cell);
 	v->prompt = cell_prompting(cell);
 	v->active = v->selected && cell_active && v->prompt;
-	memcpy(v->color, v->selected ? focuscolor : bordercolor, sizeof(v->color));
+	v->typing = cell->term && v->selected && !v->active;
+	v->bar = cell->client ? cell_bar(cell->client) : 0;
+	memcpy(v->color,
+		   v->bar		 ? get_border_color(cell->client)
+		   : v->selected ? focuscolor
+						 : bordercolor,
+		   sizeof(v->color));
 	if (!cell->dirty && !memcmp(v, &cell->view, sizeof(*v)))
 		return;
 	cell->view = *v;
 	cell->dirty = false;
 
 	char title[sizeof(cell->name) + CELL_INPUT_MAX + 64], range[48] = "";
-	bool block = !cell->client && *cell->content.text, done = *cell->result && v->prompt;
+	bool block = !cell->client && (cell->term || *cell->content.text), done = *cell->result && v->prompt;
 	char *text = NULL;
 	int32_t lines;
+	CellPaint p = {.row = -1};
 
-	if (block && !cell->collapsed) {
+	if (cell->term && !cell->collapsed) {
+		text = cell_term_text(cell, &p);
+	} else if (block && !cell->collapsed) {
 		text = cell_visible_text(&cell->content, CELL_BLOCK_LINES, &lines);
 		if (lines > CELL_BLOCK_LINES)
 			snprintf(range, sizeof(range), "lines %d-%d of %d",
@@ -385,29 +463,31 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 		snprintf(range, sizeof(range), "stdin: %ld characters",
 				 g_utf8_strlen(cell->piped, -1));
 	snprintf(title, sizeof(title), "%s[%d]: %s", cell->name, v->number,
-			 done					 ? cell->input
-			 : v->active && !*range ? "(edit)"
-									 : range);
-	cell->size = cell_paint(
-		cell->prompt,
-		&(CellPaint){.title = title,
-					 .button = !block ? NULL : cell->collapsed ? "[+]" : "[-]",
-					 .input = !v->prompt ? NULL
-							  : done	 ? cell->result
-										 : cell->input,
-					 .caret = done ? -1 : (int32_t)cell->caret,
-					 .failed = done && cell->failed,
-					 .text = text,
-					 .highlight = -1,
-					 .minw = cell->client || cell->standalone ? CELL_MIN_W : 200,
-					 .maxw = v->maxw,
-					 .filter = cell->client ? CELL_FILTER_NONE : cell->filter,
-					 .image = cell->client ? NULL : &cell->image,
-					 .view = v});
+			 done							   ? cell->input
+			 : v->active && !v->bar && !*range ? "(edit)"
+											   : range);
+	p.title = title;
+	p.button = !block ? NULL : cell->collapsed ? "[+]" : "[-]";
+	p.input = done ? cell->result : cell->input;
+	if (!v->prompt || (v->bar && !v->active && !*p.input))
+		p.input = NULL;
+	p.caret = done ? -1 : (int32_t)cell->caret;
+	p.failed = done && cell->failed;
+	p.text = text;
+	p.highlight = -1;
+	p.minw = cell->client || cell->standalone ? CELL_MIN_W : 200;
+	p.maxw = v->maxw;
+	p.filter = cell->client ? CELL_FILTER_NONE : cell->filter;
+	p.image = cell->client ? NULL : &cell->image;
+	p.view = v;
+	cell->size = cell_paint(cell->prompt, &p);
 	g_free(text);
+	if (p.attrs)
+		pango_attr_list_unref(p.attrs);
 
 	int32_t sw = (int32_t)round(cell->size.w * v->zoom);
 	int32_t sh = (int32_t)round(cell->size.h * v->zoom);
+	wlr_scene_node_set_enabled(&cell->shadow->node, !v->bar);
 	wlr_scene_shadow_set_size(cell->shadow, sw + 16, sh + 16);
 	wlr_scene_node_set_position(&cell->shadow->node, -4, -4);
 	wlr_scene_shadow_set_clipped_region(
@@ -417,6 +497,8 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 								.corners = CORNER_LOCATION_ALL});
 
 	if (cell->box) {
+		CellView look = *v;
+		look.bar = 0;
 		wlr_scene_node_set_enabled(&cell->box->node, v->prompt);
 		text = cell_visible_text(&cell->out, CELL_BOX_LINES, &lines);
 		snprintf(title, sizeof(title), "%s[%d] text: drag, or right-click",
@@ -427,7 +509,7 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 										   .highlight = -1,
 										   .minw = 200,
 										   .maxw = CELL_TEXT_W,
-										   .view = v});
+										   .view = &look});
 		g_free(text);
 	}
 	cell_draw_hints(cell);
@@ -444,8 +526,12 @@ static void cell_place_box(Cell *cell, Monitor *m) {
 	wlr_scene_node_coords(&cell->tree->node, &cx, &cy);
 	int32_t x = (int32_t)round(cell->size.w * z) + 8, y = 0;
 	int32_t room = m->m.x + m->m.width - cx - cell->box->dst_width;
-	if (!cell_infinite(cell) && x > room) {
+	if ((!cell_infinite(cell) || cell->view.bar) && x > room) {
 		x = MIN(0, room);
+		if (cell->view.bar) /* over the right edge of the window */
+			x = MAX(0, MIN((int32_t)round(cell->size.w * z) -
+							   cell->box->dst_width - 8,
+						   room));
 		y = cell->client ? (int32_t)round(cell->size.h * z) + 8
 						 : -cell->box->dst_height - 8;
 	}
@@ -456,7 +542,7 @@ static void cell_place_box(Cell *cell, Monitor *m) {
 static void cell_draw(Client *c) {
 	if (c->cell && cell_has_number(c))
 		cell_filter_update(c->cell);
-	if (!cell_prompt_on || !cell_has_number(c)) {
+	if (!cell_prompting(c->cell) || !cell_has_number(c)) {
 		if (c->cell && c->cell->tree)
 			wlr_scene_node_set_enabled(&c->cell->tree->node, false);
 		return;
@@ -475,8 +561,25 @@ static void cell_draw(Client *c) {
 		y = MAX(0, m->m.y - c->scene->node.y);
 		vis = right - left;
 	}
-	/* the prompt would cover what is being selected */
-	bool show = vis > 0 && !cell_is_selecting(cell);
+	int32_t bar = cell_bar(c);
+	bool show = vis > 0;
+	if (bar) { /* between the borders, and never outside the monitor */
+		int32_t bw = (int32_t)round(c->bw * z);
+		show = show && (y == 0 || cell_infinite(cell));
+		if (x == 0) {
+			x = bw;
+			vis -= bw;
+		}
+		if (cell_infinite(cell) ||
+			c->scene->node.x + x + vis < m->m.x + m->m.width)
+			vis -= bw;
+		y = bw;
+	} else if (cell_is_selecting(cell)) {
+		show = false; /* the prompt would cover what is being selected */
+	} else if (cell_swallows_window) {
+		/* no title bar in fullscreen: only shown while it has the keys */
+		show = show && cell_active && cell_selected(cell);
+	}
 	wlr_scene_node_set_enabled(&cell->tree->node, show);
 	if (!show)
 		return;
@@ -489,6 +592,8 @@ static void cell_draw(Client *c) {
 	v.scale = m->wlr_output->scale;
 	cell_draw_contents(cell, &v);
 	cell_place_box(cell, m);
+	cell_draw_preview(cell, 0, (int32_t)round(cell->size.h * z), vis,
+					  (int32_t)round(c->animation.current.height * z) - y);
 }
 
 /* The monitor may be gone since the last frame. */
@@ -574,6 +679,14 @@ static void cell_draw_block(Cell *b) {
 		InfCam *cam = &m->pertag->inf_cam[m->pertag->curtag];
 		x = x * v.zoom + cam->ox;
 		y = y * v.zoom + cam->oy;
+	}
+	if (b->fit) {
+		x = MAX(m->w.x, MIN(x, m->w.x + m->w.width - b->size.w * v.zoom));
+		y = MAX(m->w.y, MIN(y, m->w.y + m->w.height - b->size.h * v.zoom));
+		b->x = x;
+		b->y = y;
+		infinite_to_world(m, x, y, &b->x, &b->y);
+		b->fit = false;
 	}
 	wlr_scene_node_set_position(&b->tree->node, (int32_t)round(x),
 								(int32_t)round(y));
