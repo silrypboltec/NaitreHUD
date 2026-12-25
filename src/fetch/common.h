@@ -85,6 +85,9 @@ void xytonode(double x, double y, struct wlr_surface **psurface, Client **pc,
 	LayerSurface *l = NULL;
 	int32_t layer;
 
+	wl_list_for_each(c, &clients, link) client_apply_scale(c);
+	c = NULL;
+
 	for (layer = NUM_LAYERS - 1; !surface && layer >= 0; layer--) {
 
 		if (layer == LyrFadeOut)
@@ -112,6 +115,10 @@ void xytonode(double x, double y, struct wlr_surface **psurface, Client **pc,
 			if (sc && sc->type != LayerShell && sc->shield &&
 				node == &sc->shield->node) {
 				surface = client_surface(sc);
+				if (nx && ny) {
+					*nx /= client_view_scale(sc);
+					*ny /= client_view_scale(sc);
+				}
 			} else {
 				surface = NULL;
 				break;
@@ -132,13 +139,6 @@ void xytonode(double x, double y, struct wlr_surface **psurface, Client **pc,
 				l = pnode->data;
 			}
 		}
-	}
-
-	/* Scene coordinates are in zoomed space; clients expect surface space. */
-	if (surface && c && nx && ny && c->mon && is_infinite_layout(c->mon)) {
-		double z = infinite_zoom_of(c->mon);
-		*nx /= z;
-		*ny /= z;
 	}
 
 	if (psurface)

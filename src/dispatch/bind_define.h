@@ -463,6 +463,22 @@ int32_t infinite_call_window(const Arg *arg) {
 	return 0;
 }
 
+/* Back to 1x. The center of the view stays where it is. */
+int32_t infinite_zoom_reset(const Arg *arg) {
+	if (!selmon || !is_infinite_layout(selmon))
+		return 0;
+
+	InfCam *cam = &selmon->pertag->inf_cam[selmon->pertag->curtag];
+	double cx = selmon->w.x + selmon->w.width / 2.0, x = cx;
+	double cy = selmon->w.y + selmon->w.height / 2.0, y = cy;
+	infinite_to_world(selmon, cx, cy, &x, &y);
+	cam->zoom = 1.0;
+	cam->ox = cx - x;
+	cam->oy = cy - y;
+	infinite_view_changed(selmon);
+	return 0;
+}
+
 int32_t infinimap(const Arg *arg) {
 	Monitor *m;
 	infinimap_on = !infinimap_on;

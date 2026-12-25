@@ -84,6 +84,7 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 #include <wlr/util/region.h>
+#include <wlr/util/transform.h>
 #include <wordexp.h>
 #include <xkbcommon/xkbcommon.h>
 #ifdef XWAYLAND
@@ -392,6 +393,9 @@ struct Client {
 	pid_t pid;
 	uint32_t ipc_id; /* stable id exposed over the JSON IPC socket */
 	struct Cell *cell; /* command prompt, see cell/cell.h */
+	double ui_scale;	 /* of the contents, see client/scale.h */
+	bool is_scaled;		 /* client/scale.h has laid out the surfaces */
+	struct wlr_box content_crop; /* visible contents, in screen pixels */
 	Client *swallowing, *swallowedby;
 	struct wlr_box grow_from; /* cell prompt it was launched from */
 	bool is_clip_to_hide;
@@ -776,6 +780,9 @@ static void infinite_view_changed(Monitor *m);
 static void infinite_to_world(Monitor *m, double sx, double sy, double *wx,
 							  double *wy);
 static double infinite_zoom_of(Monitor *m);
+static double client_view_scale(Client *c);
+static void client_apply_scale(Client *c);
+static bool client_on_canvas(Client *c);
 static void create_output(struct wlr_backend *backend, void *data);
 static void get_layout_abbr(char *abbr, const char *full_name);
 static void apply_named_scratchpad(Client *target_client);
@@ -916,6 +923,7 @@ static struct {
 } last_cursor;
 
 #include "client/client.h"
+#include "client/scale.h"
 #include "config/preset.h"
 
 struct Pertag {
@@ -2533,9 +2541,7 @@ void commitnotify(struct wl_listener *listener, void *data) {
 
 	if (!c->dirty) {
 		new_geo = &c->surface.xdg->geometry;
-		c->dirty = new_geo->width != c->geom.width - 2 * c->bw ||
-				   new_geo->height != c->geom.height - 2 * c->bw - cell_bar(c) ||
-				   new_geo->x != 0 || new_geo->y != 0;
+		c->dirty = client_wrong_size(c, new_geo);
 	}
 
 	if (c == grabc || !c->dirty)
@@ -2544,9 +2550,7 @@ void commitnotify(struct wl_listener *listener, void *data) {
 	resize(c, c->geom, 0);
 
 	new_geo = &c->surface.xdg->geometry;
-	c->dirty = new_geo->width != c->geom.width - 2 * c->bw ||
-			   new_geo->height != c->geom.height - 2 * c->bw - cell_bar(c) ||
-			   new_geo->x != 0 || new_geo->y != 0;
+	c->dirty = client_wrong_size(c, new_geo);
 }
 
 void destroydecoration(struct wl_listener *listener, void *data) {
@@ -2580,8 +2584,18 @@ void commitpopup(struct wl_listener *listener, void *data) {
 		return;
 	}
 	box = type == LayerShell ? l->mon->m : c->mon->w;
-	box.x -= (type == LayerShell ? l->scene->node.x : c->geom.x);
-	box.y -= (type == LayerShell ? l->scene->node.y : c->geom.y + cell_bar(c));
+	if (type == LayerShell) {
+		box.x -= l->scene->node.x;
+		box.y -= l->scene->node.y;
+	} else {
+		double k = client_view_scale(c), x = box.x, y = box.y;
+		if (client_on_canvas(c))
+			infinite_to_world(c->mon, x, y, &x, &y);
+		box = (struct wlr_box){
+			(int32_t)ceil((x - c->geom.x) / c->ui_scale),
+			(int32_t)ceil((y - c->geom.y - cell_bar(c)) / c->ui_scale),
+			(int32_t)(box.width / k), (int32_t)(box.height / k)};
+	}
 	wlr_xdg_popup_unconstrain_from_box(popup, &box);
 
 	wl_list_remove(&listener->link);
@@ -3170,8 +3184,10 @@ void cursorwarptohint(void) {
 
 	toplevel_from_wlr_surface(active_constraint->surface, &c, NULL);
 	if (c && active_constraint->current.cursor_hint.enabled) {
-		wlr_cursor_warp(cursor, NULL, sx + c->geom.x + c->bw,
-						sy + c->geom.y + c->bw + cell_bar(c));
+		double k = client_view_scale(c), x, y;
+		client_to_surface(c, cursor->x, cursor->y, &x, &y);
+		wlr_cursor_warp(cursor, NULL, cursor->x + (sx - x) * k,
+						cursor->y + (sy - y) * k);
 		wlr_seat_pointer_warp(active_constraint->seat, sx, sy);
 	}
 }
@@ -3853,6 +3869,7 @@ static void iter_xdg_scene_buffers(struct wlr_scene_buffer *buffer, int32_t sx,
 }
 
 void init_client_properties(Client *c) {
+	c->ui_scale = 1;
 	c->isfocusing = false;
 	c->ismaximizescreen = 0;
 	c->isfullscreen = 0;
@@ -4156,8 +4173,12 @@ void motionnotify(uint32_t time, struct wlr_input_device *device, double dx,
 								  &l) >= 0) {
 		c = w;
 		surface = seat->pointer_state.focused_surface;
-		sx = cursor->x - (l ? l->scene->node.x : w->geom.x);
-		sy = cursor->y - (l ? l->scene->node.y : w->geom.y);
+		if (l) {
+			sx = cursor->x - l->scene->node.x;
+			sy = cursor->y - l->scene->node.y;
+		} else {
+			client_to_surface(w, cursor->x, cursor->y, &sx, &sy);
+		}
 	}
 
 	/* time is 0 in internal calls meant to restore pointer focus. */
@@ -4174,13 +4195,13 @@ void motionnotify(uint32_t time, struct wlr_input_device *device, double dx,
 			toplevel_from_wlr_surface(active_constraint->surface, &c, NULL);
 			if (c && active_constraint->surface ==
 						 seat->pointer_state.focused_surface) {
-				sx = cursor->x - c->geom.x - c->bw;
-				sy = cursor->y - c->geom.y - c->bw - cell_bar(c);
+				double k = client_view_scale(c);
+				client_to_surface(c, cursor->x, cursor->y, &sx, &sy);
 				if (wlr_region_confine(&active_constraint->region, sx, sy,
-									   sx + dx, sy + dy, &sx_confined,
+									   sx + dx / k, sy + dy / k, &sx_confined,
 									   &sy_confined)) {
-					dx = sx_confined - sx;
-					dy = sy_confined - sy;
+					dx = (sx_confined - sx) * k;
+					dy = (sy_confined - sy) * k;
 				}
 
 				if (active_constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED)
@@ -4465,6 +4486,7 @@ void rendermon(struct wl_listener *listener, void *data) {
 	// 绘制客户端
 	wl_list_for_each(c, &clients, link) {
 		need_more_frames = client_draw_frame(c) || need_more_frames;
+		client_apply_scale(c);
 		cell_draw(c);
 		if (!animations && !(allow_tearing && frame_allow_tearing) &&
 			c->configure_serial && !c->isfloating &&
@@ -6166,9 +6188,9 @@ void configurex11(struct wl_listener *listener, void *data) {
 		resize(c,
 			   (struct wlr_box){.x = event->x - c->bw,
 								.y = event->y - c->bw - cell_bar(c),
-								.width = event->width + c->bw * 2,
-								.height =
-									event->height + c->bw * 2 + cell_bar(c)},
+								.width = event->width * c->ui_scale + c->bw * 2,
+								.height = event->height * c->ui_scale +
+										  c->bw * 2 + cell_bar(c)},
 			   0);
 	} else {
 		arrange(c->mon, false, false);

@@ -88,8 +88,11 @@ static cairo_surface_t *cell_client_image(Client *c, double *scale) {
 	client_get_geometry(c, &g);
 	if (client_is_x11(c)) /* positions on the screen, not in the surface */
 		g.x = g.y = 0;
-	int32_t w = MIN(g.width, c->geom.width - 2 * (int32_t)c->bw);
-	int32_t h = MIN(g.height, c->geom.height - 2 * (int32_t)c->bw - cell_bar(c));
+	int32_t w = MIN(g.width,
+					client_logical(c, c->geom.width - 2 * (int32_t)c->bw));
+	int32_t h = MIN(g.height,
+					client_logical(c, c->geom.height - 2 * (int32_t)c->bw -
+										  cell_bar(c)));
 	if (w <= 0 || h <= 0)
 		return NULL;
 
@@ -106,6 +109,7 @@ static cairo_surface_t *cell_client_image(Client *c, double *scale) {
 		cairo_surface_destroy(img);
 		return NULL;
 	}
+	*scale /= c->ui_scale;
 	return img;
 }
 

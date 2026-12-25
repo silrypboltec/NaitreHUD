@@ -17,7 +17,7 @@ static void bad(const char *s) {
 static void show(const CellNode *n, char *out) {
 	static const char *const kinds[] = {"text", "stdin",  "read",	"sh",
 										"calc", "send",	  "type",	"filter",
-										"launch", "capture", "recover", "exit"};
+										"zoom",	  "launch", "capture", "recover", "exit"};
 	out += strlen(out);
 	out += sprintf(out, "%s%s", kinds[n->kind],
 				   n->part == CELL_REGION	   ? ":region"
@@ -27,6 +27,8 @@ static void show(const CellNode *n, char *out) {
 		out += sprintf(out, "#%ld", n->cell);
 	if (n->text)
 		out += sprintf(out, "<%s>", n->text);
+	if (n->scale)
+		out += sprintf(out, "<%g>", n->scale);
 	if (n->value)
 		out += sprintf(out, "'%s'", n->value);
 	for (const CellNode *kid = n->kids; kid; kid = kid->next) {
@@ -100,6 +102,9 @@ int main(void) {
 	tree("type(2, \"Hi \", stdin)", "type#2[text'Hi ' stdin]");
 	tree("filter(invert)", "filter<invert>");
 	tree("filter( \tred )", "filter<red>");
+	tree("zoom(1.15)", "zoom<1.15>");
+	tree("zoom( .5 )", "zoom<0.5>");
+	tree("zoom(3.0)", "zoom<3>");
 	tree("exit", "exit");
 	tree("exit(2)", "exit#2");
 	tree("capture", "capture");
@@ -113,6 +118,14 @@ int main(void) {
 	bad_command("type(1, 5)");
 	bad_command("type(1, exit)");
 	bad_command("filter invert");
+	bad_command("zoom");
+	bad_command("zoom()");
+	bad_command("zoom(0.49)");
+	bad_command("zoom(3.01)");
+	bad_command("zoom(-1)");
+	bad_command("zoom(nan)");
+	bad_command("zoom(1,5)");
+	bad_command("zoom(1");
 	bad_command("exit(");
 	bad_command("exit(0)");
 	bad_command("exit()");

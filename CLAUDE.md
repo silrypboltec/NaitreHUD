@@ -26,6 +26,7 @@ nix develop -c sh -c 'meson setup /tmp/naitre-build . $mesonFlags -Db_sanitize=a
 | `src/naitre.c` | `Client`, `Monitor`, event handlers, `rendermon`, `applyrules`, `keypress`, `main` |
 | `src/animation/client.h` | `resize`, `apply_border`, shadows, clipping, animation steps |
 | `src/client/client.h` | Wrappers hiding the difference between xdg and X11 windows |
+| `src/client/scale.h` | Draws the surfaces of zoomed windows, see "Scaled windows" |
 | `src/layout/` | Layouts; `arrange.h` decides who is visible and calls them |
 | `src/config/` | `preset.h` defaults, `parse_config.h` parser |
 | `src/dispatch/` | Actions that can be bound to keys |
@@ -55,8 +56,12 @@ Declare it in `bind_declare.h`, define it in `bind_define.h` (or its feature's f
 ### Infinite layout
 - All windows are floating and `c->geom` is in canvas coordinates. `infinite_apply_view` maps to the screen as the last step: `screen = canvas * zoom + camera offset`. The camera is kept per tag (`pertag->inf_cam`).
 - Convert the pointer with `infinite_to_world` before comparing it with a `geom`. It does nothing in other layouts.
-- Scene clips do not scale, so they are removed when zoom is not 1. Subsurface offsets and popups are not scaled either (marked with a `shortcut:` comment).
 - Test new drawing code at a zoom other than 1.
+
+### Scaled windows (`src/client/scale.h`)
+- `c->ui_scale` is set by the `zoom` cell command. `client_view_scale(c)` is that times the zoom of the infinite layout: screen pixels per surface unit.
+- `c->geom` stays in screen (or canvas) pixels. `client_set_size` divides by `ui_scale`; compare or convert client sizes with `client_logical`, pointer positions with `client_to_surface`.
+- wlroots resets size, position and clip of a surface on every commit. `client_apply_scale` sets them again before each frame and in `xytonode`. Scene clips do not scale, `c->content_crop` replaces them.
 
 ## Cells (`src/cell/`)
 
@@ -110,6 +115,7 @@ Cases that have broken before: `cell_swallows_window` 0 and 1; tile, scroller an
 - Copying from a prompt or terminal takes the whole text, no partial selection.
 - Previews of replaced windows are hidden while prompts are off.
 - Splash screens and dialogs do not take over the cell they were launched from.
+- Menus of X11 windows are neither scaled nor moved by `zoom` or the infinite zoom.
 - Not tested: cells with several monitors, `launch`/`recover` on minimized windows, `launch` with Brave, Discord or kitty. At zoom 0.5 some window corners looked square; whether cells cause that is unknown.
 
 ## Working in this repo

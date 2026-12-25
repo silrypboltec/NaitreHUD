@@ -250,6 +250,14 @@ static void update_popup_position(struct dwl_input_method_popup *popup) {
 		if (xdg_surface) {
 			cursor_rect.x -= xdg_surface->geometry.x;
 			cursor_rect.y -= xdg_surface->geometry.y;
+			Client *c = NULL;
+			toplevel_from_wlr_surface(relay->focused_surface, &c, NULL);
+			double k = c ? client_view_scale(c) : 1;
+			cursor_rect = (struct wlr_box){
+				lx + (int32_t)((cursor_rect.x - lx) * k),
+				ly + (int32_t)((cursor_rect.y - ly) * k),
+				(int32_t)ceil(cursor_rect.width * k),
+				(int32_t)ceil(cursor_rect.height * k)};
 		}
 	} else {
 		cursor_rect = (struct wlr_box){0};

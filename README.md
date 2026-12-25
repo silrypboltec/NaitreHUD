@@ -154,6 +154,7 @@ axisbind=Alt,UP,infinite_pan
 axisbind=Alt,UP,infinite_zoom
 bind=Alt,c,infinite_center
 bind=Alt+Shift,c,infinite_call_window
+bind=Alt+Shift,z,infinite_zoom_reset
 bind=Alt,m,infinimap
 ```
 
@@ -164,7 +165,8 @@ The new keybind configuration option `bindr` can check for the release of a key,
 2. `infinite_zoom` - (via `axisbind`) modifier + two-finger pinch zooms the canvas (0.1x to 4x) around the cursor. The direction field is ignored.
 3. `infinite_center` - Move and center the users desktop view on the currently selected window.
 4. `infinite_call_window` - Move the focused window to the center of the current view. New windows on an infinite workspace also spawn at the view center.
-5. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
+5. `infinite_zoom_reset` - Set the zoom back to 1x. The center of the view stays where it is.
+6. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
 
 ## Cell Prompts
 
@@ -209,7 +211,8 @@ type(2, pipe(read(1), !(grep -E "SKILL"), !(awk '{print $2}')))
 8. `filter(invert)` - Recolor the window: `monochrome`, `invert`, `red`, `green` or `blue`. Repeating the command restores the original colors.
 9. `capture` - Save a screenshot of the window's contents to `$HOME` as `<application>-<date>-<random id>.png`. An active filter is included.
 10. `recover` - Bring back the window that `launch` replaced. Repeating it goes through all of them in order.
-11. `exit` - Close the window. `exit(2)` closes cell 2.
+11. `zoom(1.25)` - Scale the contents of this window only, from `0.5` to `3.0`, as if its display had that scale. The window keeps its size, unless the application does not allow it. `zoom(1)` is the normal size. X11 applications get blurry, and their menus are not scaled.
+12. `exit` - Close the window. `exit(2)` closes cell 2.
 
 A running command is stopped with `Escape`. Output is limited to 1 MiB. Inside `pipe` and `launch`, `"command"` is the same as `!(command)`.
 

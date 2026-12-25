@@ -227,6 +227,16 @@ static void cell_run_node(Cell *cell, CellNode *n) {
 		else
 			cell_fail(cell, "monochrome, invert, red, green or blue");
 		break;
+	case CELL_ZOOM:
+		if (cell->client) {
+			client_set_ui_scale(cell->client, n->scale);
+			n->value = strdup("");
+			snprintf(number, sizeof(number), "zoom %g", n->scale);
+			cell_say(cell, false, number);
+		} else {
+			cell_fail(cell, "only windows can be zoomed");
+		}
+		break;
 	case CELL_LAUNCH:
 		text = cell_join(n);
 		if ((err = cell_run_launch(cell, text))) {

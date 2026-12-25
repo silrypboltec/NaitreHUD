@@ -555,6 +555,8 @@ void client_apply_clip(Client *c, float factor) {
 		if (!is_infinite_layout(c->mon)) {
 			offset = clip_to_hide(c, &clip_box);
 		}
+		c->content_crop = (struct wlr_box){offset.x, offset.y, clip_box.width,
+										   clip_box.height};
 
 		apply_border(c);
 		client_draw_shadow(c);
@@ -597,6 +599,8 @@ void client_apply_clip(Client *c, float factor) {
 	if (!is_infinite_layout(c->mon)) {
 		offset = clip_to_hide(c, &clip_box);
 	}
+	c->content_crop = (struct wlr_box){offset.x, offset.y, clip_box.width,
+									   clip_box.height};
 
 	// 应用窗口装饰
 	apply_border(c);
@@ -1034,6 +1038,7 @@ void resize(Client *c, struct wlr_box geo, int32_t interact) {
 		apply_border(c);
 		client_get_clip(c, &clip);
 		wlr_scene_subsurface_tree_set_clip(&c->scene_surface->node, &clip);
+		c->content_crop = (struct wlr_box){0, 0, clip.width, clip.height};
 		infinite_apply_view(c);
 		return;
 	}

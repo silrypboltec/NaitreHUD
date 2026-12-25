@@ -107,11 +107,15 @@ enum CellKind {
 	/* the ones from here on give no text */
 	CELL_TYPE,
 	CELL_FILTER,
+	CELL_ZOOM,
 	CELL_LAUNCH,
 	CELL_CAPTURE,
 	CELL_RECOVER,
 	CELL_EXIT,
 };
+
+#define CELL_ZOOM_MIN 0.5
+#define CELL_ZOOM_MAX 3.0
 
 enum CellPart { CELL_ALL, CELL_REGION, CELL_SELECTION };
 
@@ -121,6 +125,7 @@ struct CellNode {
 	enum CellPart part; /* of what is read */
 	bool piece;			/* literal part of a calculation */
 	long cell;			/* 0 for the one the command runs in */
+	double scale;		/* of zoom */
 	char *text;			/* shell command or filter name */
 	char *value;		/* the result, NULL until there is one */
 	CellNode *kids, *next;
@@ -481,6 +486,19 @@ static CellNode *cell_parse_command(CellParser *s) {
 			s->p += len;
 			cell_expect(s, ')', usage);
 		}
+	} else if (cell_is_word(word, len, "zoom")) {
+		static const char usage[] = "usage: zoom(1.25), from 0.5 to 3";
+		char *end = NULL;
+		n = cell_node(CELL_ZOOM);
+		if (cell_expect(s, '(', usage)) {
+			cell_skip_space(&s->p);
+			if (isdigit((unsigned char)*s->p) || *s->p == '.')
+				n->scale = strtod(s->p, &end);
+			if (n->scale < CELL_ZOOM_MIN || n->scale > CELL_ZOOM_MAX)
+				cell_error(s, usage);
+			s->p = end ? end : s->p;
+			cell_expect(s, ')', usage);
+		}
 	} else if (cell_is_word(word, len, "launch")) {
 		n = cell_node(CELL_LAUNCH);
 		if (cell_expect(s, '(', "usage: launch(!(command))")) {
@@ -577,6 +595,7 @@ static const CellHint cell_commands[] = {
 	{"stdin", "text piped in from a linked cell"},
 	{"string(", "text as it is"},
 	{"type(", "type text into a cell"},
+	{"zoom(", "scale the contents, 0.5 to 3"},
 	{0},
 };
 static const CellHint cell_texts[] = {
@@ -676,5 +695,8 @@ static const CellHint *cell_complete(const char *in, size_t *start,
 	if (cell_is_word(f->name, f->len, "type"))
 		return f->arg ? cell_texts : NULL;
 	/* a calculation is mostly numbers: do not suggest without a letter */
-	return !cell_is_word(f->name, f->len, "exit") && last ? cell_texts : NULL;
+	return !cell_is_word(f->name, f->len, "exit") &&
+				   !cell_is_word(f->name, f->len, "zoom") && last
+			   ? cell_texts
+			   : NULL;
 }

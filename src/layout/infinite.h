@@ -125,23 +125,11 @@ void infinite_view_changed(Monitor *m) {
 	request_fresh_all_monitors();
 }
 
-static void infinite_scale_buffer(struct wlr_scene_buffer *buffer, int32_t sx,
-								  int32_t sy, void *data) {
-	double z = *(double *)data;
-	struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(buffer);
-
-	if (!ss || wlr_xdg_popup_try_from_wlr_surface(ss->surface))
-		return;
-	wlr_scene_buffer_set_dest_size(
-		buffer, MAX(1, (int32_t)round(ss->surface->current.width * z)),
-		MAX(1, (int32_t)round(ss->surface->current.height * z)));
-}
-
-/* Final render step: map the client's canvas box through the camera.
- * shortcut: subsurface offsets and popups are not scaled, only main buffers. */
+/* Final render step: map the client's canvas box through the camera. Its
+ * surfaces follow in client_apply_scale(). */
 void infinite_apply_view(Client *c) {
-	if (!c->mon || !is_infinite_layout(c->mon) || c->isfullscreen ||
-		c->ismaximizescreen || c->iskilling || !client_surface(c)->mapped)
+	if (!c->mon || !client_on_canvas(c) || c->iskilling ||
+		!client_surface(c)->mapped)
 		return;
 
 	InfCam *cam = &c->mon->pertag->inf_cam[c->mon->pertag->curtag];
@@ -173,11 +161,10 @@ void infinite_apply_view(Client *c) {
 								GEZERO(h - bw - top));
 	}
 
-	if (z != 1.0) {
+	c->content_crop =
+		(struct wlr_box){0, 0, GEZERO(w - 2 * bw), GEZERO(h - bw - top)};
+	if (z != 1.0)
 		wlr_scene_node_set_enabled(&c->shadow->node, false);
-		wlr_scene_node_for_each_buffer(&c->scene_surface->node,
-									   infinite_scale_buffer, &z);
-	}
 }
 
 void infinite_layout(Monitor *m) {

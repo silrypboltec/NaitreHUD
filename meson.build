@@ -35,6 +35,7 @@ xlibs = dependency('xcb-icccm', required : get_option('xwayland'))
 wayland_server_dep = dependency('wayland-server',version: '>=1.23.1')
 wlroots_dep = dependency('wlroots-0.19',version: '>=0.19.0')
 xkbcommon_dep = dependency('xkbcommon')
+pixman_dep = dependency('pixman-1')
 libinput_dep = dependency('libinput',version: '>=1.27.1')
 libwayland_client_dep = dependency('wayland-client')
 pcre2_dep = dependency('libpcre2-8')
@@ -112,6 +113,7 @@ executable('naitre',
     wayland_server_dep,
     wlroots_dep,
     xkbcommon_dep,
+    pixman_dep,
     libinput_dep,
     libwayland_client_dep,
     pcre2_dep,

@@ -124,6 +124,20 @@ static inline int32_t client_get_pid(Client *c) {
 	return pid;
 }
 
+/* What a size on the screen is for the client. Rounded up: a gap would be
+ * visible, while what is too much is cut off. */
+static inline int32_t client_logical(Client *c, int32_t size) {
+	return c->ui_scale == 1 ? size : (int32_t)ceil(size / c->ui_scale - 1e-6);
+}
+
+static inline bool client_wrong_size(Client *c, const struct wlr_box *has) {
+	int32_t bw = c->bw;
+	return has->width != client_logical(c, c->geom.width - 2 * bw) ||
+		   has->height !=
+			   client_logical(c, c->geom.height - 2 * bw - cell_bar(c)) ||
+		   has->x != 0 || has->y != 0;
+}
+
 static inline void client_get_clip(Client *c, struct wlr_box *clip) {
 	*clip = (struct wlr_box){
 		.x = 0,
@@ -315,8 +329,11 @@ static inline void client_set_scale(struct wlr_surface *s, float scale) {
 	wlr_surface_set_preferred_buffer_scale(s, (int32_t)ceilf(scale));
 }
 
+/* Takes the size on the screen. */
 static inline uint32_t client_set_size(Client *c, uint32_t width,
 									   uint32_t height) {
+	width = client_logical(c, width);
+	height = client_logical(c, height);
 #ifdef XWAYLAND
 	if (client_is_x11(c)) {
 		wlr_xwayland_surface_configure(c->surface.xwayland, c->geom.x + c->bw,
@@ -502,6 +519,16 @@ static inline bool client_request_maximize(Client *c, void *data) {
 	return c->surface.xdg->toplevel->requested.maximized;
 }
 
+/* The limits a client gives, as sizes on the screen. */
+static inline void client_scale_limits(Client *c, int32_t *min_w,
+									   int32_t *min_h, int32_t *max_w,
+									   int32_t *max_h) {
+	*min_w = (int32_t)ceil(*min_w * c->ui_scale);
+	*min_h = (int32_t)ceil(*min_h * c->ui_scale);
+	*max_w = (int32_t)MIN(INT32_MAX, floor(*max_w * c->ui_scale));
+	*max_h = (int32_t)MIN(INT32_MAX, floor(*max_h * c->ui_scale));
+}
+
 static inline void client_set_size_bound(Client *c) {
 	struct wlr_xdg_toplevel *toplevel;
 	struct wlr_xdg_toplevel_state state;
@@ -514,6 +541,10 @@ static inline void client_set_size_bound(Client *c) {
 
 		if (!size_hints)
 			return;
+		xcb_size_hints_t limits = *size_hints;
+		size_hints = &limits;
+		client_scale_limits(c, &limits.min_width, &limits.min_height,
+							&limits.max_width, &limits.max_height);
 
 		if ((uint32_t)c->geom.width - 2 * c->bw < size_hints->min_width &&
 			size_hints->min_width > 0)
@@ -533,6 +564,8 @@ static inline void client_set_size_bound(Client *c) {
 
 	toplevel = c->surface.xdg->toplevel;
 	state = toplevel->current;
+	client_scale_limits(c, &state.min_width, &state.min_height,
+						&state.max_width, &state.max_height);
 	if ((uint32_t)c->geom.width - 2 * c->bw < state.min_width &&
 		state.min_width > 0) {
 		c->geom.width = state.min_width + 2 * c->bw;
