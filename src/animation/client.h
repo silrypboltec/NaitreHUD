@@ -1203,7 +1203,7 @@ bool client_apply_focus_opacity(Client *c) {
 					eased_progress;
 		}
 		client_set_border_color(c, c->opacity_animation.current_border_color);
-		if (linear_progress == 1.0f) {
+		if (linear_progress >= 1.0) {
 			c->opacity_animation.running = false;
 		} else {
 			return true;
