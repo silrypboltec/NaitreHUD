@@ -369,6 +369,48 @@ static void test_bindings(void) {
 		  "env");
 }
 
+/* The list for the action keymap: only what works, in the words of the user */
+static void test_keymap(void) {
+	Config a;
+
+	put("part.conf", "bind=SUPER+SHIFT,q,killclient\nbindr=NONE,F1,spawn,a -b, c\n"
+					 "bind=Alt,x,nonsense\nkeymode=resize\n"
+					 "bind=NONE,h,resizewin,-10,+0\n"
+					 "mousebind=Alt,btn_left+btn_right,infinite_pan\n"
+					 "gesturebind=SUPER,left,3,killclient\n");
+	akuten(&a, "!:.include=./part.conf.:!\n!:=term=foot=:!\n"
+			   "!:< apps:keys\n Alt + Return -> run $term\n"
+			   " Alt + 1..9 -> workspace 1..9\n Alt + y -> nonsense\n>:!\n"
+			   "!:< apps.more:keys\n Alt + z -> close\n>:!\n"
+			   "!:< m:keys.resize\n h (release) -> close\n>:!\n"
+			   "!:< r:windows\n app=x -> float\n>:!\n"
+			   "!:< w:scroll\n Alt + Up -> canvas zoom\n>:!\n");
+	char *text = cell_keymap_text(a.bind_list);
+	const char *want = "keys\n"
+					   "  SUPER + SHIFT + q         killclient\n"
+					   "  F1 (release)              spawn a -b, c\n\n"
+					   "keys (mode resize)\n"
+					   "  h                         resizewin -10,+0\n\n"
+					   "mouse\n"
+					   "  Alt + btn_left+btn_right  infinite_pan\n\n"
+					   "swipe\n"
+					   "  SUPER + 3 fingers left    killclient\n\n"
+					   "apps\n"
+					   "  Alt + Return              run foot\n"
+					   "  Alt + 1..9                workspace 1..9\n\n"
+					   "apps.more\n"
+					   "  Alt + z                   close\n\n"
+					   "m (mode resize)\n"
+					   "  h (release)               close\n\n"
+					   "w (scroll)\n"
+					   "  Alt + Up                  canvas zoom";
+	CHECK(same_str(text, want), "keymap:\n%s", text);
+	free(text);
+	text = cell_keymap_text(NULL);
+	CHECK(same_str(text, "no key bindings"), "empty keymap: %s", text);
+	free(text);
+}
+
 static bool same_window_rule(ConfigWinRule a, ConfigWinRule b) {
 	bool same = same_str(a.id, b.id) && same_str(a.title, b.title) &&
 				same_str(a.monitor, b.monitor) &&
@@ -551,7 +593,7 @@ static void test_examples(const char *source_dir) {
 		c->exec = c->exec_once = NULL;
 		c->tag_rules = NULL, c->layer_rules = NULL, c->window_rules = NULL;
 		c->key_bindings = NULL, c->mouse_bindings = NULL;
-		c->axis_bindings = NULL, c->env = NULL;
+		c->axis_bindings = NULL, c->env = NULL, c->bind_list = NULL;
 		c->scroller_proportion_preset = NULL, c->circle_layout = NULL;
 		c->key_bindings_count = c->layer_rules_count = 0;
 	}
@@ -686,6 +728,7 @@ int main(int argc, char **argv) {
 	test_options();
 	test_actions();
 	test_bindings();
+	test_keymap();
 	test_rules();
 	test_text();
 	test_mistakes();

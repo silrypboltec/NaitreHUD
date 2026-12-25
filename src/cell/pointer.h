@@ -345,10 +345,12 @@ static bool cell_motion(void) {
 	} else if (m) {
 		b->parent = 0;
 		b->mon = m;
-		b->tags = m->tagset[m->seltags];
+		if (!b->keymap)
+			b->tags = m->tagset[m->seltags];
 		b->x = cursor->x + cell_move.dx;
 		b->y = cursor->y + cell_move.dy;
-		infinite_to_world(m, b->x, b->y, &b->x, &b->y);
+		if (cell_infinite(b))
+			infinite_to_world(m, b->x, b->y, &b->x, &b->y);
 		request_fresh_all_monitors();
 	}
 	return true;

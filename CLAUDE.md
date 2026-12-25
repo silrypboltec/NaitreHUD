@@ -134,6 +134,7 @@ A *cell* is a window or a standalone block (`cell->client == NULL`) with a numbe
 | `draw.h` | Painting with cairo/pango |
 | `job.h` | Child processes: OCR, shell, paste, screenshots |
 | `launch.h` | `launch()`: pty and libvterm terminal blocks |
+| `keymap.h` | The action `keymap`: a block listing `config.bind_list`, which both parsers fill |
 | `stow.h` | Windows replacing each other, `recover`, previews |
 | `filter.h`, `link.h`, `type.h` | Colour filters (GLES2), links between cells, simulated typing |
 

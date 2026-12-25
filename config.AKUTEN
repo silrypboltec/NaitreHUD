@@ -279,6 +279,7 @@ Windows open and close with `slide`, `zoom`, `fade` or `none`. Durations are in 
   Alt + Shift + x -> gaps 1
   Alt + Shift + z -> gaps -1
   Alt + Shift + g -> toggle gaps
+  Alt + Shift + i -> keymap
 >:!
 
 !:< canvas:keys

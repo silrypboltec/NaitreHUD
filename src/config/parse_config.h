@@ -343,6 +343,8 @@ typedef struct {
 	GestureBinding *gesture_bindings;
 	int32_t gesture_bindings_count;
 
+	char *bind_list; /* for the action keymap, see bind_list_add */
+
 	ConfigEnv **env;
 	int32_t env_count;
 
@@ -1031,6 +1033,8 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
 		func = toggle_cell_prompt;
 	} else if (strcmp(func_name, "new_cell_prompt") == 0) {
 		func = new_cell_prompt;
+	} else if (strcmp(func_name, "keymap") == 0) {
+		func = toggle_keymap;
 	} else if (strcmp(func_name, "infinite_pan") == 0) {
 		func = infinite_pan;
 	} else if (strcmp(func_name, "infinite_zoom") == 0) {
@@ -1168,6 +1172,63 @@ void run_exec_once() {
 		arg.v = config.exec_once[i];
 		spawn_shell(&arg);
 	}
+}
+
+/* Notes a binding the way the user wrote it, as a line "group\tkeys\taction" */
+static void bind_list_add(Config *config, const char *group, const char *keys,
+						  const char *action) {
+	size_t len = config->bind_list ? strlen(config->bind_list) : 0;
+	size_t more = strlen(group) + strlen(keys) + strlen(action) + 4;
+	char *list = realloc(config->bind_list, len + more);
+
+	if (!list)
+		return;
+	snprintf(list + len, more, "%s\t%s\t%s\n", group, keys, action);
+	config->bind_list = list;
+}
+
+/* The same for the value of a bind, mousebind, axisbind or gesturebind, which
+ * has been parsed already */
+static void bind_list_add_classic(Config *config, const char *key,
+								  const char *value) {
+	char mods[256], what[256], fingers[256] = "", keys[1024] = "", group[64];
+	int32_t end = 0, more = 0;
+	size_t len = 0;
+
+	sscanf(value, "%255[^,],%255[^,],%n", mods, what, &end);
+	if (*key == 'g')
+		sscanf(value + end, "%255[^,],%n", fingers, &more);
+	trim_whitespace(what);
+	trim_whitespace(fingers);
+
+	char *save = NULL;
+	for (char *mod = strtok_r(mods, "+", &save); mod;
+		 mod = strtok_r(NULL, "+", &save)) {
+		trim_whitespace(mod);
+		if (strcasecmp(mod, "none") != 0)
+			len += snprintf(keys + len, sizeof(keys) - len, "%s + ", mod);
+	}
+	snprintf(keys + len, sizeof(keys) - len, "%s%s%s%s", fingers,
+			 *fingers ? " fingers " : "", what,
+			 *key == 'b' && strchr(key + 4, 'r') ? " (release)" : "");
+
+	if (*key != 'b')
+		snprintf(group, sizeof(group), "%s",
+				 *key == 'm'   ? "mouse"
+				 : *key == 'a' ? "scroll"
+							   : "swipe");
+	else if (strcmp(config->keymode, "default") == 0)
+		snprintf(group, sizeof(group), "keys");
+	else
+		snprintf(group, sizeof(group), "keys (mode %s)", config->keymode);
+
+	char *action = strdup(value + end + more);
+	char *comma = strchr(action, ',');
+	if (comma)
+		*comma = ' ';
+	trim_whitespace(action);
+	bind_list_add(config, group, keys, action);
+	free(action);
 }
 
 void parse_option(Config *config, char *key, char *value) {
@@ -2185,6 +2246,7 @@ void parse_option(Config *config, char *key, char *value) {
 			fprintf(stderr, "Error: Unknown function in bind: %s\n", func_name);
 		} else {
 			config->key_bindings_count++;
+			bind_list_add_classic(config, key, value);
 		}
 
 	} else if (strncmp(key, "mousebind", 9) == 0) {
@@ -2258,6 +2320,7 @@ void parse_option(Config *config, char *key, char *value) {
 					func_name);
 		} else {
 			config->mouse_bindings_count++;
+			bind_list_add_classic(config, key, value);
 		}
 	} else if (strncmp(key, "axisbind", 8) == 0) {
 		config->axis_bindings =
@@ -2321,6 +2384,7 @@ void parse_option(Config *config, char *key, char *value) {
 					func_name);
 		} else {
 			config->axis_bindings_count++;
+			bind_list_add_classic(config, key, value);
 		}
 
 	} else if (strncmp(key, "switchbind", 10) == 0) {
@@ -2445,6 +2509,7 @@ void parse_option(Config *config, char *key, char *value) {
 					func_name);
 		} else {
 			config->gesture_bindings_count++;
+			bind_list_add_classic(config, key, value);
 		}
 
 	} else if (strncmp(key, "source", 6) == 0) {
@@ -2721,6 +2786,9 @@ void free_config(void) {
 		config.gesture_bindings = NULL;
 		config.gesture_bindings_count = 0;
 	}
+
+	free(config.bind_list);
+	config.bind_list = NULL;
 
 	// 释放 tag_rules
 	if (config.tag_rules) {

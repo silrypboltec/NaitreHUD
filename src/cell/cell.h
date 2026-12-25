@@ -126,6 +126,7 @@ struct Cell {
 	CellLaunch *term; /* interactive program shown in it, see launch.h */
 	bool fit;		  /* move it onto the screen once its size is known */
 	bool temporary;	  /* made for one program or command, closed with it */
+	int32_t keymap;	  /* lines shown of the list of keys, 0 for other cells */
 };
 
 /* Of a line of text in a cell. */
@@ -349,6 +350,8 @@ static Cell *cell_by_id(uint32_t id) {
 
 static bool cell_infinite(Cell *cell) {
 	Client *c = cell->client;
+	if (cell->keymap) /* stays on the screen */
+		return false;
 	return is_infinite_layout(c ? c->mon : cell->mon) &&
 		   !(c && (c->isfullscreen || c->ismaximizescreen));
 }

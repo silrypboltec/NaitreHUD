@@ -444,7 +444,7 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 	cell->view = *v;
 	cell->dirty = false;
 
-	char title[sizeof(cell->name) + CELL_INPUT_MAX + 64], range[48] = "";
+	char title[sizeof(cell->name) + CELL_INPUT_MAX + 64], range[64] = "";
 	bool block = !cell->client && (cell->term || *cell->content.text), done = *cell->result && v->prompt;
 	char *text = NULL;
 	int32_t lines;
@@ -453,11 +453,15 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 	if (cell->term && !cell->collapsed) {
 		text = cell_term_text(cell, &p);
 	} else if (block && !cell->collapsed) {
-		text = cell_visible_text(&cell->content, CELL_BLOCK_LINES, &lines);
-		if (lines > CELL_BLOCK_LINES)
-			snprintf(range, sizeof(range), "lines %d-%d of %d",
-					 (int32_t)cell->content.scroll + 1,
-					 (int32_t)cell->content.scroll + CELL_BLOCK_LINES, lines);
+		int32_t rows = cell->keymap ? cell->keymap : CELL_BLOCK_LINES;
+		const char *keys = cell->keymap && v->active ? "Escape closes" : "";
+		text = cell_visible_text(&cell->content, rows, &lines);
+		if (lines > rows)
+			snprintf(range, sizeof(range), "%s%slines %d-%d of %d", keys,
+					 *keys ? ", " : "", (int32_t)cell->content.scroll + 1,
+					 (int32_t)cell->content.scroll + rows, lines);
+		else
+			snprintf(range, sizeof(range), "%s", keys);
 	}
 	if (cell->piped && cell_wants_stdin(cell->input))
 		snprintf(range, sizeof(range), "stdin: %ld characters",
@@ -469,7 +473,7 @@ static void cell_draw_contents(Cell *cell, CellView *v) {
 	p.title = title;
 	p.button = !block ? NULL : cell->collapsed ? "[+]" : "[-]";
 	p.input = done ? cell->result : cell->input;
-	if (!v->prompt || (v->bar && !v->active && !*p.input))
+	if (!v->prompt || cell->keymap || (v->bar && !v->active && !*p.input))
 		p.input = NULL;
 	p.caret = done ? -1 : (int32_t)cell->caret;
 	p.failed = done && cell->failed;
@@ -656,7 +660,8 @@ static void cell_draw_block(Cell *b) {
 	}
 	if (!(m = cell_block_monitor(b)))
 		return;
-	show = (b->tags & m->tagset[m->seltags]) && !m->isoverview &&
+	show = (b->tags & m->tagset[m->seltags]) &&
+		   (!m->isoverview || b->keymap) &&
 		   !(parent && parent->client && !parent->client->scene->node.enabled);
 	wlr_scene_node_set_enabled(&b->tree->node, show);
 	if (!show)
@@ -681,11 +686,16 @@ static void cell_draw_block(Cell *b) {
 		y = y * v.zoom + cam->oy;
 	}
 	if (b->fit) {
+		if (b->keymap) { /* in the middle */
+			x = m->w.x + (m->w.width - b->size.w) / 2.0;
+			y = m->w.y + (m->w.height - b->size.h) / 2.0;
+		}
 		x = MAX(m->w.x, MIN(x, m->w.x + m->w.width - b->size.w * v.zoom));
 		y = MAX(m->w.y, MIN(y, m->w.y + m->w.height - b->size.h * v.zoom));
 		b->x = x;
 		b->y = y;
-		infinite_to_world(m, x, y, &b->x, &b->y);
+		if (cell_infinite(b))
+			infinite_to_world(m, x, y, &b->x, &b->y);
 		b->fit = false;
 	}
 	wlr_scene_node_set_position(&b->tree->node, (int32_t)round(x),

@@ -10,6 +10,7 @@
 #include "launch.h"
 #include "stow.h"
 #include "run.h"
+#include "keymap.h"
 
 static uint32_t cell_held[32]; /* keycodes whose release is ours too */
 
@@ -46,6 +47,10 @@ static void cell_edit(Cell *cell, struct xkb_state *state, uint32_t keycode,
 	size_t len = strlen(in);
 	int32_t n;
 
+	if (cell->keymap) {
+		cell_keymap_key(cell, sym);
+		return;
+	}
 	if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 		cell_run(cell);
 		return;

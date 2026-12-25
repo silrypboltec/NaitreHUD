@@ -533,6 +533,7 @@ See [Cell Prompts](README.md#cell-prompts).
 |---|---|
 | `toggle prompts` | Show or hide the prompts |
 | `new prompt` | Open a prompt without a window |
+| `keymap` | Show or close a list of all your key bindings. `Escape` closes it too |
 
 ### Mouse
 Only for `mouse` lines.
@@ -1098,6 +1099,7 @@ You do not have to convert everything at once: `include` your old file and move 
 | `infinimap` | `toggle minimap` |
 | `toggle_cell_prompt` | `toggle prompts` |
 | `new_cell_prompt` | `new prompt` |
+| `keymap` | `keymap` |
 | `moveresize` | `drag move` |
 | `moveresize` | `drag resize` |
 | `enable_monitor` | `monitor on` |

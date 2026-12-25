@@ -338,6 +338,7 @@ static const AkutenAction akuten_actions[] = {
 
 	{"toggle prompts", "toggle_cell_prompt", ""},
 	{"new prompt", "new_cell_prompt", ""},
+	{"keymap", "keymap", ""},
 
 	{"drag move", "moveresize", "=curmove"},
 	{"drag resize", "moveresize", "=curresize"},
@@ -1357,6 +1358,29 @@ static void akuten_block_line(const AkutenDoc *doc, Config *config,
 	}
 }
 
+/* Bindings that the action keymap lists */
+static int32_t akuten_bound(const Config *config) {
+	return config->key_bindings_count + config->mouse_bindings_count +
+		   config->axis_bindings_count + config->gesture_bindings_count;
+}
+
+/* Notes a line of a block, with its ranges as they are */
+static void akuten_note(Config *config, const AkutenItem *block, char *keys,
+						const char *action) {
+	char group[256];
+	bool mode = strncmp(block->kind, "keys.", 5) == 0;
+
+	if (strcmp(block->kind, "keys") == 0)
+		snprintf(group, sizeof(group), "%s", block->name);
+	else
+		snprintf(group, sizeof(group), "%s (%s%s)", block->name,
+				 mode ? "mode " : "", block->kind + (mode ? 5 : 0));
+	for (char *s = keys; *s; s++)
+		if (*s == '\t')
+			*s = ' ';
+	bind_list_add(config, group, keys, action);
+}
+
 static void akuten_block(AkutenDoc *doc, Config *config,
 						 const AkutenItem *item) {
 	static const char *kinds[] = {"keys",	 "mouse",	"scroll",	  "swipe",
@@ -1401,6 +1425,8 @@ static void akuten_block(AkutenDoc *doc, Config *config,
 			trim_whitespace(line);
 			trim_whitespace(right);
 			ranges = ranges && *line && *right;
+			char *keys = strdup(line), *action = strdup(right);
+			int32_t bound = akuten_bound(config);
 			if (!*line || !*right) {
 				akuten_error(doc, "nothing on one side of ->");
 			} else if (!ranges || !akuten_range(line, &from, &to, &len)) {
@@ -1422,6 +1448,10 @@ static void akuten_block(AkutenDoc *doc, Config *config,
 						break;
 				}
 			}
+			if (akuten_bound(config) > bound)
+				akuten_note(config, item, keys, action);
+			free(keys);
+			free(action);
 			ranges = strncmp(kind, "keys", 4) == 0 ||
 					 strcmp(kind, "workspaces") == 0;
 		}

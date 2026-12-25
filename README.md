@@ -252,6 +252,14 @@ Right-click an output box to turn it into a block: a small window of its own, wi
 - Drag its text into applications as often as you like, or use its number in other commands.
 - It stays visible when the prompts are toggled off. `exit` in its prompt closes it.
 
+### Key Bindings at a Glance
+```
+bind=Alt+Shift,i,keymap
+```
+This opens a block that lists all your key, mouse, scroll and swipe bindings, by the names of their blocks in `config.AKUTEN`, or as written in `config.conf`. Press the keys again to close it, or `Escape` while it is focused.
+- Scroll with the mouse wheel, `Up`/`Down`, `Page Up`/`Page Down`, `Home` and `End`.
+- It shows the bindings that are in use. After editing the configuration, reload it and open the list again.
+
 ### Links
 Hold `Shift` and drag with the left mouse button from one cell to another to link them. A dashed line moves from the first to the second, and the output of every command run in the first now goes into the prompt of the second. `Shift`+click the first cell to remove the link. A cell sends to one other cell, but can receive from several.
 
