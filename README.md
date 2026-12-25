@@ -3,7 +3,7 @@
   <sub>A Wayland Compositor, Window Manager, and Advanced Desktop HUD</sub>
 </h1>
 
-Please note that this, the default branch, is the dev branch where the latest updates are pushed to (after testing of course).
+Please note that this is the **bleeding** branch. It will carry all the latest features, and at a certain point replace all other branches and be the only existing branch - but right now it is the active development branch where, if your timing is really unfortunate, you may or may not get a broken version of NaitreHUD. This will never last longer than 30 minutes, and it is astronomically unlikely, but it can happen - so please be aware of that!
 
 # Installation
 ## NixOS
@@ -157,8 +157,6 @@ bind=Alt+Shift,c,infinite_call_window
 bind=Alt+Shift,z,infinite_zoom_reset
 bind=Alt,m,infinimap
 ```
-
-The new keybind configuration option `bindr` can check for the release of a key, allowing you to, like in this example, **hold down** the `Alt+Tab` key combination to move the users view of the infinite desktop with their mouse, and stop moving on release of the keybind.
 
 ### Action Breakdown
 1. `infinite_pan` - (via `axisbind`) modifier + two-finger touchpad scroll pans the canvas. The direction field is ignored.
