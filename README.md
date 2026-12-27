@@ -74,36 +74,55 @@ let
   '';
 in
 {
+  xdg.configFile."naitre/session.conf".text = ''
+    exec-once=${sessionBootstrap}
+    exec-once=nixmacs-wayland --fg-daemon
+    exec-once=wl-paste --watch cliphist store
+    exec-once=dex --autostart environment naitre
+    exec-once=gammastep -l 52.520008:13.404954 -t 4000:4000
+    exec-once=sway-audio-idle-inhibit
+    exec=xwayland-satellite :0
+  '';
   wayland.windowManager.naitre = {
     enable = true;
+    akuma.enable = true;
+    systemd = {
+      enable = true;
+      variables = [
+        "PATH"
+        "WAYLAND_DISPLAY"
+        "DISPLAY"
+        "XDG_CURRENT_DESKTOP"
+        "XDG_SESSION_TYPE"
+        "XDG_SESSION_DESKTOP"
+        "MANGO_INSTANCE_SIGNATURE"
+        "NAITRE_INSTANCE_SIGNATURE"
+        "QT_QPA_PLATFORM"
+        "QT_QPA_PLATFORMTHEME"
+        "QT_WAYLAND_DISABLE_WINDOWDECORATION"
+        "GDK_BACKEND"
+        "MOZ_ENABLE_WAYLAND"
+        "NIXOS_OZONE_WL"
+        "ELECTRON_OZONE_PLATFORM_HINT"
+        "OZONE_PLATFORM"
+        "SDL_VIDEODRIVER"
+        "_JAVA_AWT_WM_NONREPARENTING"
+        "WINDOW_MANAGER"
+        "XCURSOR_THEME"
+        "XCURSOR_SIZE"
+      ];
+    };
     modularize = {
       enable = true;
-      additional = ''
-        exec-once=${sessionBootstrap}
-        exec-once=nixmacs-wayland --fg-daemon
-        exec-once=island toggle
-        exec-once=wlr-randr --output eDP-1 --scale 1.15 --mode 1920x1080
-        exec-once=wl-paste --watch cliphist store
-        exec-once=dex --autostart environment naitre
-        exec-once=gammastep -l 52.520008:13.404954 -t 4000:4000
-        exec-once=sway-audio-idle-inhibit
-        exec=xwayland-satellite :0
-      '';
+      additional = "source=~/.config/naitre/session.conf";
     };
     scripts = {
-      exit = {
-        enable = true;
-        launcher = "vicinae";
-        keybind = "Alt+Shift,x";
-      };
+      exit.enable = false;
       pavucontrol = {
-        enable = true;
+        enable = false;
         keybind = "SUPER,a";
       };
-      vicinaeDmenuRun = {
-        enable = true;
-        keybind = "SUPER,f";
-      };
+      vicinaeDmenuRun.enable = false;
     };
   };
 }
