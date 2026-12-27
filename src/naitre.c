@@ -839,6 +839,9 @@ static struct wlr_backend *headless_backend;
 static struct wlr_scene *scene;
 static struct wlr_scene_tree *layers[NUM_LAYERS];
 static struct wlr_renderer *drw;
+#ifdef NAITRE_HDR
+static struct wlr_output *hdr_output; /* the one being drawn */
+#endif
 static struct wlr_allocator *alloc;
 static struct wlr_compositor *compositor;
 
@@ -4535,6 +4538,9 @@ void rendermon(struct wl_listener *listener, void *data) {
 	if (!m->wlr_output->enabled || !allow_frame_scheduling)
 		return;
 
+#ifdef NAITRE_HDR
+	hdr_output = m->wlr_output;
+#endif
 	frame_allow_tearing = check_tearing_frame_allow(m);
 	infinimap_update(m);
 

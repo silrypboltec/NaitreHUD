@@ -114,7 +114,8 @@ It does not check descriptions, defaults of animation types, or the tables for l
 ### HDR (`src/hdr/`)
 - The same source is built twice. `naitre` never has HDR code. With `hdr=1` it replaces itself with `naitre-hdr` (`hdr_start`), which returns to `naitre` if there is no Vulkan (`hdr_give_up`).
 - `naitre-hdr` is built with `-Dhdr=true`, which defines `NAITRE_HDR`, from the flake input `nixpkgs-hdr`. Never update `nixpkgs` for it: `nix flake update nixpkgs-hdr`.
-- `effects.h` replaces the scenefx functions. New scenefx calls need a counterpart there, and `c->border` is a tree of four rects in this build.
+- `effects.h` replaces the scenefx functions. New scenefx calls need a counterpart there, and `c->border` is a tree in this build: four rects, and pictures of the corners.
+- `corners.h` rounds windows by replacing two functions of wlroots (`wlr_render_pass_add_texture`, `wlr_scene_buffer_set_opacity`) for the whole process. After updating `nixpkgs-hdr`, check that the scene still passes `&scene_buffer->opacity` as `alpha`, and compare the pictures of `corners` with those of the normal build.
 - After changing shared code, build both: `nix build .#naitre-hdr --no-link`. Dev shell: `nix develop .#hdr`.
 - wlroots only calculates the colors of an output if the image description is part of the state given to `wlr_scene_output_build_state`, see `hdr_commit`.
 

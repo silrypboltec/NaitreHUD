@@ -187,7 +187,7 @@ Windows open and close with `slide`, `zoom`, `fade` or `none`. Durations are in 
 !:=snap.distance=30=:!
 !:=drag.to.tile=on=:!
 
-HDR on monitors that support it, but no blur, shadows and rounded corners. Needs a new login.
+HDR on monitors that support it, but no blur and shadows. Needs a new login.
 !:=system.hdr=off=:!
 
 !:< layouts:workspaces

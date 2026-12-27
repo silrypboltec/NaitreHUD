@@ -1,5 +1,5 @@
 /* Only in naitre-hdr: stands in for scenefx, which cannot render HDR. Shadows
- * and blur are empty trees here, and rounded corners are left out. */
+ * and blur are empty trees here, rounded corners are drawn by corners.h. */
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/addon.h>
 
@@ -48,17 +48,31 @@ struct blur_data {
 #define wlr_scene_buffer_set_backdrop_blur(...) ((void)0)
 #define wlr_scene_buffer_set_backdrop_blur_optimized(...) ((void)0)
 #define wlr_scene_buffer_set_backdrop_blur_ignore_transparent(...) ((void)0)
-#define wlr_scene_buffer_set_corner_radius(...) ((void)0)
-#define wlr_scene_rect_set_corner_radius(...) ((void)0)
+#define wlr_scene_buffer_set_corner_radius hdr_round_buffer
 
-/* A rect with a hole, made of the four rects around the hole. */
+/* A rect with a hole and rounded corners: the straight sides are rects, and
+ * pictures of the corners go between them. */
 struct hdr_border {
 	struct wlr_scene_tree *tree;
-	struct wlr_scene_rect *part[4];
+	struct wlr_scene_rect *side[4];
+	struct wlr_scene_buffer *corner[4]; /* top left, clockwise as the enum */
 	struct wlr_addon addon;
 	int32_t width, height;
 	struct wlr_box hole; /* relative to the tree */
+	int32_t radius, hole_radius;
+	enum corner_location corners, hole_corners;
+	float color[4];
+	struct hdr_corner_look { /* what a picture shows, to paint it only once */
+		int32_t w, h, x, y, radius, hole_radius;
+		float color[4], scale;
+	} look[4];
 };
+
+static void hdr_border_layout(struct hdr_border *b);
+static void hdr_round_buffer(struct wlr_scene_buffer *buffer, int32_t radius,
+							 enum corner_location corners);
+static void hdr_round_as(struct wlr_scene_buffer *buffer,
+						 struct wlr_scene_buffer *other);
 
 static void hdr_border_destroy(struct wlr_addon *addon) {
 	struct hdr_border *b = wl_container_of(addon, b, addon);
@@ -78,31 +92,27 @@ static struct hdr_border *hdr_border_from(struct wlr_scene_tree *tree) {
 	return b;
 }
 
+static bool hdr_is_border(struct wlr_scene_node *node) {
+	return wlr_addon_find(&node->addons, NULL, &hdr_border_impl) != NULL;
+}
+
+static bool hdr_no_input(struct wlr_scene_buffer *buffer, double *sx,
+						 double *sy) {
+	return false;
+}
+
 static struct wlr_scene_tree *
 hdr_border_create(struct wlr_scene_tree *parent, const float color[static 4]) {
 	struct hdr_border *b = ecalloc(1, sizeof(*b));
 	b->tree = wlr_scene_tree_create(parent);
-	for (int32_t i = 0; i < 4; i++)
-		b->part[i] = wlr_scene_rect_create(b->tree, 0, 0, color);
+	memcpy(b->color, color, sizeof(b->color));
+	for (int32_t i = 0; i < 4; i++) {
+		b->side[i] = wlr_scene_rect_create(b->tree, 0, 0, color);
+		b->corner[i] = wlr_scene_buffer_create(b->tree, NULL);
+		b->corner[i]->point_accepts_input = hdr_no_input;
+	}
 	wlr_addon_init(&b->addon, &b->tree->node.addons, NULL, &hdr_border_impl);
 	return b->tree;
-}
-
-static void hdr_border_layout(struct hdr_border *b) {
-	struct wlr_box all = {0, 0, b->width, b->height}, in;
-	if (!wlr_box_intersection(&in, &all, &b->hole))
-		in = (struct wlr_box){0, b->height, b->width, 0};
-	int32_t right = in.x + in.width, bottom = in.y + in.height;
-	struct wlr_box parts[4] = {
-		{0, 0, b->width, in.y},
-		{0, bottom, b->width, b->height - bottom},
-		{0, in.y, in.x, in.height},
-		{right, in.y, b->width - right, in.height},
-	};
-	for (int32_t i = 0; i < 4; i++) {
-		wlr_scene_node_set_position(&b->part[i]->node, parts[i].x, parts[i].y);
-		wlr_scene_rect_set_size(b->part[i], parts[i].width, parts[i].height);
-	}
 }
 
 static void hdr_border_set_size(struct wlr_scene_tree *tree, int width,
@@ -116,14 +126,27 @@ static void hdr_border_set_size(struct wlr_scene_tree *tree, int width,
 static void hdr_border_set_color(struct wlr_scene_tree *tree,
 								 const float color[static 4]) {
 	struct hdr_border *b = hdr_border_from(tree);
+	memcpy(b->color, color, sizeof(b->color));
 	for (int32_t i = 0; i < 4; i++)
-		wlr_scene_rect_set_color(b->part[i], color);
+		wlr_scene_rect_set_color(b->side[i], color);
+	hdr_border_layout(b);
 }
 
 static void wlr_scene_rect_set_clipped_region(struct wlr_scene_tree *tree,
 											  struct clipped_region region) {
 	struct hdr_border *b = hdr_border_from(tree);
 	b->hole = region.area;
+	b->hole_radius = region.corner_radius;
+	b->hole_corners = region.corners;
+	hdr_border_layout(b);
+}
+
+static void wlr_scene_rect_set_corner_radius(struct wlr_scene_tree *tree,
+											 int radius,
+											 enum corner_location corners) {
+	struct hdr_border *b = hdr_border_from(tree);
+	b->radius = radius;
+	b->corners = corners;
 	hdr_border_layout(b);
 }
 

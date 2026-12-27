@@ -116,6 +116,11 @@ static bool scene_node_snapshot(struct wlr_scene_node *node, int32_t lx,
 	lx += node->x;
 	ly += node->y;
 
+#ifdef NAITRE_HDR
+	if (hdr_is_border(node)) /* as the rect below */
+		return true;
+#endif
+
 	struct wlr_scene_node *snapshot_node = NULL;
 	switch (node->type) {
 	case WLR_SCENE_NODE_TREE: {
@@ -175,9 +180,13 @@ static bool scene_node_snapshot(struct wlr_scene_node *node, int32_t lx,
 
 		// Effects
 		wlr_scene_buffer_set_opacity(snapshot_buffer, scene_buffer->opacity);
+#ifdef NAITRE_HDR
+		hdr_round_as(snapshot_buffer, scene_buffer);
+#else
 		wlr_scene_buffer_set_corner_radius(snapshot_buffer,
 										   scene_buffer->corner_radius,
 										   scene_buffer->corners);
+#endif
 
 		// wlr_scene_buffer_set_backdrop_blur_optimized(
 		// 	snapshot_buffer, scene_buffer->backdrop_blur_optimized);

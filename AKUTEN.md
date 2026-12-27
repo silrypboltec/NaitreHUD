@@ -778,7 +778,7 @@ For `tile`, `right_tile`, `center_tile`, `deck` and their vertical versions: the
 | Option | Default | Values | What it does |
 |---|---|---|---|
 | `system.adaptive.sync` | `off` | `on` `off` | Variable refresh rate (VRR, FreeSync, G-Sync) |
-| `system.hdr` | `off` | `on` `off` | HDR on monitors that support it, without blur, shadows and rounded corners. Needs a restart, see [README.md](README.md#hdr) |
+| `system.hdr` | `off` | `on` `off` | HDR on monitors that support it, without blur and shadows. Needs a restart, see [README.md](README.md#hdr) |
 | `system.tearing` | `off` | `off` `on` `fullscreen` | Less delay in games, but visible tearing. `on` is for windows that ask for it, `fullscreen` for all fullscreen windows |
 | `system.explicit.sync` | `off` | `on` `off` | Explicit sync (`linux-drm-syncobj`). Needs a restart |
 | `system.xwayland.persist` | `on` | `on` `off` | Keep XWayland running without X11 windows. Needs a restart |

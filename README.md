@@ -320,7 +320,7 @@ In `config.AKUTEN` it is `!:=system.hdr=on=:!`.
 The library that draws NaitreHUD's effects (scenefx) cannot output HDR. With `hdr=1`, `naitre` therefore starts `naitre-hdr`, a second build that is installed along with it and draws with Vulkan instead. Without `hdr=1` nothing changes.
 
 - **Monitors that support HDR** (BT.2020 colors and PQ) are switched to it with 10 bits per color. All others stay as they are, and normal windows keep their normal colors.
-- **Not available with `hdr=1`**, on any monitor: blur, shadows, rounded corners, and the cell command `filter` for windows.
+- **Not available with `hdr=1`**, on any monitor: blur, shadows, and the cell command `filter` for windows. Rounded corners, transparency and animations work, but transparent windows look a little lighter.
 - **Without a usable Vulkan driver** NaitreHUD starts as usual, without HDR.
 - **Screenshots** of an HDR monitor can have wrong colors, because most tools do not know about HDR.
 - Programs have to support HDR themselves, for example `mpv --vo=gpu-next --target-colorspace-hint`.

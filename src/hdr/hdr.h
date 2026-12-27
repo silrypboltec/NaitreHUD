@@ -29,6 +29,7 @@ static void hdr_start(void) {
 }
 
 #else
+#include "corners.h"
 
 static char *hdr_fallback; /* path of naitre */
 
