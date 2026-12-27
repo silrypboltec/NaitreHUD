@@ -524,7 +524,11 @@ static void usage(void) {
           "  \t%s dispatch <togglefloating, ...>\n"
           "  \t%s watch <clients, ...>\n"
           "  \t%s cell 'read(2, region)'\n"
-          "                  Run a cell command in the focused cell, print its result\n\n"
+          "                  Run a cell command in the focused cell, print its result\n"
+          "  \t%s get all-layers\n"
+          "                  Print the layout of every workspace\n"
+          "  \t%s verify\n"
+          "                  Print the errors in the configuration, as last loaded\n\n"
           "Set options:\n"
           "  -t TAGSET       Set the tag set\n"
           "  -l LAYOUT       Set the layout\n"
@@ -537,12 +541,12 @@ static void usage(void) {
           "  -o [OUTPUT]     Specify an output name\n\n"
           "Options that take values require an argument in set mode. See the\n"
           "dwl IPC documentation for details on available state fields and commands.\n",
-      argv0, argv0, argv0, argv0, argv0, argv0);
+      argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
   exit(2);
 }
 
-/* Prints what a cell command gave, errors to stderr. */
-static int32_t cell_reply(int32_t fd) {
+/* Prints a reply that starts with "ok" or "error", the latter to errors. */
+static int32_t status_reply(int32_t fd, FILE *errors) {
 	FILE *in = fdopen(fd, "r");
 	char status[16], buf[4096];
 	size_t n;
@@ -553,7 +557,7 @@ static int32_t cell_reply(int32_t fd) {
 		return 1;
 	}
 	bool ok = !strcmp(status, "ok\n");
-	FILE *out = ok ? stdout : stderr;
+	FILE *out = ok ? stdout : errors;
 	while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
 		fwrite(buf, 1, n, out);
 		last = buf[n - 1];
@@ -563,7 +567,7 @@ static int32_t cell_reply(int32_t fd) {
 	return !ok;
 }
 
-/* `hud-msg get|watch|dispatch|cell ...`: talk to the compositor's JSON socket
+/* `hud-msg get|watch|dispatch|cell|verify ...`: talk to the compositor's JSON socket
  * (Mango-compatible; this is what `mmsg get all-clients` etc. map to). */
 static int32_t socket_mode(int32_t argc, char *argv[]) {
 	struct sockaddr_un addr = {.sun_family = AF_UNIX};
@@ -608,7 +612,9 @@ static int32_t socket_mode(int32_t argc, char *argv[]) {
 		return 1;
 	}
 	if (!strcmp(argv[1], "cell"))
-		return cell_reply(fd);
+		return status_reply(fd, stderr);
+	if (!strcmp(argv[1], "verify"))
+		return status_reply(fd, stdout);
 	while ((n = read(fd, buf, sizeof(buf))) > 0) {
 		fwrite(buf, 1, n, stdout);
 		fflush(stdout);
@@ -620,6 +626,8 @@ int32_t main(int32_t argc, char *argv[]) {
 	argv0 = argv[0];
 	if (argc > 2 && (!strcmp(argv[1], "get") || !strcmp(argv[1], "watch") ||
 					 !strcmp(argv[1], "dispatch") || !strcmp(argv[1], "cell")))
+		return socket_mode(argc, argv);
+	if (argc == 2 && !strcmp(argv[1], "verify"))
 		return socket_mode(argc, argv);
 	ARGBEGIN {
 	case 'q':

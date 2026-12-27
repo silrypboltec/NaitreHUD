@@ -380,6 +380,71 @@ Config config;
 void parse_config_file(Config *config, const char *file_path);
 static bool akuten_parse_config(Config *config);
 
+/* What "hud-msg verify" prints: the files of the last loading, and the errors
+ * in them */
+static char *config_report;
+static int32_t config_errors;
+static bool config_loading; /* setoption uses parse_option as well */
+
+/* the line being parsed */
+static const char *config_file;
+static int32_t config_line;
+
+static void config_report_vadd(const char *fmt, va_list ap) {
+	va_list again;
+	va_copy(again, ap);
+	size_t len = config_report ? strlen(config_report) : 0;
+	int32_t more = vsnprintf(NULL, 0, fmt, again);
+	va_end(again);
+	char *grown = realloc(config_report, len + more + 1);
+
+	if (!grown)
+		return;
+	vsnprintf(grown + len, more + 1, fmt, ap);
+	config_report = grown;
+}
+
+static void config_report_add(const char *fmt, ...) {
+	va_list ap;
+	if (!config_loading)
+		return;
+	va_start(ap, fmt);
+	config_report_vadd(fmt, ap);
+	va_end(ap);
+}
+
+static void config_error_at(const char *file, int32_t line, const char *fmt,
+							va_list ap) {
+	va_list again;
+	va_copy(again, ap);
+
+	fputs("Error: ", stderr);
+	if (file)
+		fprintf(stderr, "%s:%d: ", file, line);
+	vfprintf(stderr, fmt, again);
+	fputc('\n', stderr);
+	va_end(again);
+
+	if (!config_loading)
+		return;
+	config_errors++;
+	config_report_add("Error: ");
+	if (file)
+		config_report_add("%s:%d: ", file, line);
+	config_report_vadd(fmt, ap);
+	config_report_add("\n");
+}
+
+/* Reports a mistake in the config, fmt has no line break at the end */
+static void config_error(const char *fmt, ...)
+	__attribute__((format(printf, 1, 2)));
+static void config_error(const char *fmt, ...) {
+	va_list ap;
+	va_start(ap, fmt);
+	config_error_at(config_file, config_line, fmt, ap);
+	va_end(ap);
+}
+
 // Helper function to trim whitespace from start and end of a string
 void trim_whitespace(char *str) {
 	if (str == NULL || *str == '\0')
@@ -421,7 +486,7 @@ int32_t parse_double_array(const char *input, double *output,
 		char *endptr;
 		double val = strtod(token, &endptr);
 		if (endptr == token || *endptr != '\0') {
-			fprintf(stderr, "Error: Invalid number in array: %s\n", token);
+			config_error("Invalid number in array: %s", token);
 			free(dup);
 			return -1;
 		}
@@ -551,7 +616,7 @@ static uint32_t parse_accel_profile(const char *str) {
 	if (strcmp(name, "adaptive") == 0 || strcmp(name, "2") == 0)
 		return LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
 	if (strcmp(name, "0") != 0)
-		fprintf(stderr, "Error: Unknown accel_profile: %s\n", str);
+		config_error("Unknown accel_profile: %s", str);
 	return LIBINPUT_CONFIG_ACCEL_PROFILE_NONE;
 }
 
@@ -1283,52 +1348,48 @@ void parse_option(Config *config, char *key, char *value) {
 		int32_t num =
 			parse_double_array(value, config->animation_curve_move, 4);
 		if (num != 4) {
-			fprintf(stderr, "Error: Failed to parse animation_curve_move: %s\n",
+			config_error("Failed to parse animation_curve_move: %s",
 					value);
 		}
 	} else if (strcmp(key, "animation_curve_open") == 0) {
 		int32_t num =
 			parse_double_array(value, config->animation_curve_open, 4);
 		if (num != 4) {
-			fprintf(stderr, "Error: Failed to parse animation_curve_open: %s\n",
+			config_error("Failed to parse animation_curve_open: %s",
 					value);
 		}
 	} else if (strcmp(key, "animation_curve_tag") == 0) {
 		int32_t num = parse_double_array(value, config->animation_curve_tag, 4);
 		if (num != 4) {
-			fprintf(stderr, "Error: Failed to parse animation_curve_tag: %s\n",
+			config_error("Failed to parse animation_curve_tag: %s",
 					value);
 		}
 	} else if (strcmp(key, "animation_curve_close") == 0) {
 		int32_t num =
 			parse_double_array(value, config->animation_curve_close, 4);
 		if (num != 4) {
-			fprintf(stderr,
-					"Error: Failed to parse animation_curve_close: %s\n",
+			config_error("Failed to parse animation_curve_close: %s",
 					value);
 		}
 	} else if (strcmp(key, "animation_curve_focus") == 0) {
 		int32_t num =
 			parse_double_array(value, config->animation_curve_focus, 4);
 		if (num != 4) {
-			fprintf(stderr,
-					"Error: Failed to parse animation_curve_focus: %s\n",
+			config_error("Failed to parse animation_curve_focus: %s",
 					value);
 		}
 	} else if (strcmp(key, "animation_curve_opafadein") == 0) {
 		int32_t num =
 			parse_double_array(value, config->animation_curve_opafadein, 4);
 		if (num != 4) {
-			fprintf(stderr,
-					"Error: Failed to parse animation_curve_opafadein: %s\n",
+			config_error("Failed to parse animation_curve_opafadein: %s",
 					value);
 		}
 	} else if (strcmp(key, "animation_curve_opafadeout") == 0) {
 		int32_t num =
 			parse_double_array(value, config->animation_curve_opafadeout, 4);
 		if (num != 4) {
-			fprintf(stderr,
-					"Error: Failed to parse animation_curve_opafadeout: %s\n",
+			config_error("Failed to parse animation_curve_opafadeout: %s",
 					value);
 		}
 	} else if (strcmp(key, "scroller_structs") == 0) {
@@ -1462,7 +1523,7 @@ void parse_option(Config *config, char *key, char *value) {
 		config->scroller_proportion_preset =
 			(float *)malloc(float_count * sizeof(float));
 		if (!config->scroller_proportion_preset) {
-			fprintf(stderr, "Error: Memory allocation failed\n");
+			config_error("Memory allocation failed");
 			return;
 		}
 
@@ -1475,9 +1536,8 @@ void parse_option(Config *config, char *key, char *value) {
 
 		while (token != NULL && i < float_count) {
 			if (sscanf(token, "%f", &value_set) != 1) {
-				fprintf(stderr,
-						"Error: Invalid float value in "
-						"scroller_proportion_preset: %s\n",
+				config_error("Invalid float value in "
+						"scroller_proportion_preset: %s",
 						token);
 				free(value_copy);
 				free(config->scroller_proportion_preset);
@@ -1495,8 +1555,7 @@ void parse_option(Config *config, char *key, char *value) {
 
 		// 4. 检查解析的浮点数数量是否匹配
 		if (i != float_count) {
-			fprintf(stderr,
-					"Error: Invalid scroller_proportion_preset format: %s\n",
+			config_error("Invalid scroller_proportion_preset format: %s",
 					value);
 			free(value_copy);
 			free(config->scroller_proportion_preset);  // 释放已分配的内存
@@ -1521,7 +1580,7 @@ void parse_option(Config *config, char *key, char *value) {
 		config->circle_layout = (char **)malloc(string_count * sizeof(char *));
 		memset(config->circle_layout, 0, string_count * sizeof(char *));
 		if (!config->circle_layout) {
-			fprintf(stderr, "Error: Memory allocation failed\n");
+			config_error("Memory allocation failed");
 			return;
 		}
 
@@ -1536,8 +1595,7 @@ void parse_option(Config *config, char *key, char *value) {
 			cleaned_token = sanitize_string(token);
 			config->circle_layout[i] = strdup(cleaned_token);
 			if (!config->circle_layout[i]) {
-				fprintf(stderr,
-						"Error: Memory allocation failed for string: %s\n",
+				config_error("Memory allocation failed for string: %s",
 						token);
 				// 释放之前分配的内存
 				for (int32_t j = 0; j < i; j++) {
@@ -1555,7 +1613,7 @@ void parse_option(Config *config, char *key, char *value) {
 
 		// 4. 检查解析的字符串数量是否匹配
 		if (i != string_count) {
-			fprintf(stderr, "Error: Invalid circle_layout format: %s\n", value);
+			config_error("Invalid circle_layout format: %s", value);
 			// 释放之前分配的内存
 			for (int32_t j = 0; j < i; j++) {
 				free(config->circle_layout[j]);
@@ -1665,7 +1723,7 @@ void parse_option(Config *config, char *key, char *value) {
 	} else if (strcmp(key, "rootcolor") == 0) {
 		int64_t color = parse_color(value);
 		if (color == -1) {
-			fprintf(stderr, "Error: Invalid rootcolor format: %s\n", value);
+			config_error("Invalid rootcolor format: %s", value);
 		} else {
 			convert_hex_to_rgba(config->rootcolor, color);
 		}
@@ -1673,28 +1731,28 @@ void parse_option(Config *config, char *key, char *value) {
 	} else if (strcmp(key, "shadowscolor") == 0) {
 		int64_t color = parse_color(value);
 		if (color == -1) {
-			fprintf(stderr, "Error: Invalid shadowscolor format: %s\n", value);
+			config_error("Invalid shadowscolor format: %s", value);
 		} else {
 			convert_hex_to_rgba(config->shadowscolor, color);
 		}
 	} else if (strcmp(key, "bordercolor") == 0) {
 		int64_t color = parse_color(value);
 		if (color == -1) {
-			fprintf(stderr, "Error: Invalid bordercolor format: %s\n", value);
+			config_error("Invalid bordercolor format: %s", value);
 		} else {
 			convert_hex_to_rgba(config->bordercolor, color);
 		}
 	} else if (strcmp(key, "focuscolor") == 0) {
 		int64_t color = parse_color(value);
 		if (color == -1) {
-			fprintf(stderr, "Error: Invalid focuscolor format: %s\n", value);
+			config_error("Invalid focuscolor format: %s", value);
 		} else {
 			convert_hex_to_rgba(config->focuscolor, color);
 		}
 	} else if (strcmp(key, "maximizescreencolor") == 0) {
 		int64_t color = parse_color(value);
 		if (color == -1) {
-			fprintf(stderr, "Error: Invalid maximizescreencolor format: %s\n",
+			config_error("Invalid maximizescreencolor format: %s",
 					value);
 		} else {
 			convert_hex_to_rgba(config->maximizescreencolor, color);
@@ -1702,14 +1760,14 @@ void parse_option(Config *config, char *key, char *value) {
 	} else if (strcmp(key, "urgentcolor") == 0) {
 		int64_t color = parse_color(value);
 		if (color == -1) {
-			fprintf(stderr, "Error: Invalid urgentcolor format: %s\n", value);
+			config_error("Invalid urgentcolor format: %s", value);
 		} else {
 			convert_hex_to_rgba(config->urgentcolor, color);
 		}
 	} else if (strcmp(key, "scratchpadcolor") == 0) {
 		int64_t color = parse_color(value);
 		if (color == -1) {
-			fprintf(stderr, "Error: Invalid scratchpadcolor format: %s\n",
+			config_error("Invalid scratchpadcolor format: %s",
 					value);
 		} else {
 			convert_hex_to_rgba(config->scratchpadcolor, color);
@@ -1717,14 +1775,14 @@ void parse_option(Config *config, char *key, char *value) {
 	} else if (strcmp(key, "globalcolor") == 0) {
 		int64_t color = parse_color(value);
 		if (color == -1) {
-			fprintf(stderr, "Error: Invalid globalcolor format: %s\n", value);
+			config_error("Invalid globalcolor format: %s", value);
 		} else {
 			convert_hex_to_rgba(config->globalcolor, color);
 		}
 	} else if (strcmp(key, "overlaycolor") == 0) {
 		int64_t color = parse_color(value);
 		if (color == -1) {
-			fprintf(stderr, "Error: Invalid overlaycolor format: %s\n", value);
+			config_error("Invalid overlaycolor format: %s", value);
 		} else {
 			convert_hex_to_rgba(config->overlaycolor, color);
 		}
@@ -1733,7 +1791,7 @@ void parse_option(Config *config, char *key, char *value) {
 			realloc(config->tag_rules,
 					(config->tag_rules_count + 1) * sizeof(ConfigTagRule));
 		if (!config->tag_rules) {
-			fprintf(stderr, "Error: Failed to allocate memory for tag rules\n");
+			config_error("Failed to allocate memory for tag rules");
 			return;
 		}
 
@@ -1766,6 +1824,8 @@ void parse_option(Config *config, char *key, char *value) {
 					rule->no_render_border = CLAMP_INT(atoi(val), 0, 1);
 				} else if (strcmp(key, "no_hide") == 0) {
 					rule->no_hide = CLAMP_INT(atoi(val), 0, 1);
+				} else {
+					config_error("Unknown tagrule option: %s", key);
 				}
 			}
 			token = strtok(NULL, ",");
@@ -1795,7 +1855,7 @@ void parse_option(Config *config, char *key, char *value) {
 					rule.has_accel_speed = true;
 					rule.accel_speed = CLAMP_FLOAT(atof(val), -1.0f, 1.0f);
 				} else {
-					fprintf(stderr, "Error: Unknown devicerule option: %s\n",
+					config_error("Unknown devicerule option: %s",
 							key);
 				}
 			}
@@ -1804,7 +1864,7 @@ void parse_option(Config *config, char *key, char *value) {
 
 		// an empty pattern would match every device
 		if (!rule.name || !*rule.name) {
-			fprintf(stderr, "Error: devicerule without a name\n");
+			config_error("devicerule without a name");
 			free(rule.name);
 			return;
 		}
@@ -1813,8 +1873,7 @@ void parse_option(Config *config, char *key, char *value) {
 			realloc(config->device_rules,
 					(config->device_rules_count + 1) * sizeof(*rules));
 		if (!rules) {
-			fprintf(stderr,
-					"Error: Failed to allocate memory for device rules\n");
+			config_error("Failed to allocate memory for device rules");
 			free(rule.name);
 			return;
 		}
@@ -1825,8 +1884,7 @@ void parse_option(Config *config, char *key, char *value) {
 			realloc(config->layer_rules,
 					(config->layer_rules_count + 1) * sizeof(ConfigLayerRule));
 		if (!config->layer_rules) {
-			fprintf(stderr,
-					"Error: Failed to allocate memory for layer rules\n");
+			config_error("Failed to allocate memory for layer rules");
 			return;
 		}
 
@@ -1864,6 +1922,8 @@ void parse_option(Config *config, char *key, char *value) {
 					rule->noanim = CLAMP_INT(atoi(val), 0, 1);
 				} else if (strcmp(key, "noshadow") == 0) {
 					rule->noshadow = CLAMP_INT(atoi(val), 0, 1);
+				} else {
+					config_error("Unknown layerrule option: %s", key);
 				}
 			}
 			token = strtok(NULL, ",");
@@ -1880,8 +1940,7 @@ void parse_option(Config *config, char *key, char *value) {
 			realloc(config->window_rules,
 					(config->window_rules_count + 1) * sizeof(ConfigWinRule));
 		if (!config->window_rules) {
-			fprintf(stderr,
-					"Error: Failed to allocate memory for window rules\n");
+			config_error("Failed to allocate memory for window rules");
 			return;
 		}
 
@@ -2041,6 +2100,8 @@ void parse_option(Config *config, char *key, char *value) {
 					rule->globalkeybinding.mod = parse_mod(mod_str);
 					rule->globalkeybinding.keysymcode =
 						parse_key(keysym_str, false);
+				} else {
+					config_error("Unknown windowrule option: %s", key);
 				}
 			}
 			token = strtok(NULL, ",");
@@ -2051,8 +2112,7 @@ void parse_option(Config *config, char *key, char *value) {
 			realloc(config->monitor_rules, (config->monitor_rules_count + 1) *
 											sizeof(ConfigMonitorRule));
 		if (!config->monitor_rules) {
-			fprintf(stderr,
-					"Error: Failed to allocate memory for monitor rules\n");
+			config_error("Failed to allocate memory for monitor rules");
 			return;
 		}
 
@@ -2106,20 +2166,19 @@ void parse_option(Config *config, char *key, char *value) {
 					free((void *)rule->name);
 				if (rule->layout)
 					free((void *)rule->layout);
-				fprintf(stderr,
-						"Error: Failed to allocate memory for monitor rule\n");
+				config_error("Failed to allocate memory for monitor rule");
 				return;
 			}
 
 			config->monitor_rules_count++;
 		} else {
-			fprintf(stderr, "Error: Invalid monitorrule format: %s\n", value);
+			config_error("Invalid monitorrule format: %s", value);
 		}
 	} else if (strncmp(key, "env", 3) == 0) {
 
 		char env_type[256], env_value[256];
 		if (sscanf(value, "%255[^,],%255[^\n]", env_type, env_value) < 2) {
-			fprintf(stderr, "Error: Invalid bind format: %s\n", value);
+			config_error("Invalid bind format: %s", value);
 			return;
 		}
 		trim_whitespace(env_type);
@@ -2135,7 +2194,7 @@ void parse_option(Config *config, char *key, char *value) {
 			free(env->type);
 			free(env->value);
 			free(env);
-			fprintf(stderr, "Error: Failed to allocate memory for env\n");
+			config_error("Failed to allocate memory for env");
 			return;
 		}
 
@@ -2146,14 +2205,14 @@ void parse_option(Config *config, char *key, char *value) {
 		char **new_exec =
 			realloc(config->exec, (config->exec_count + 1) * sizeof(char *));
 		if (!new_exec) {
-			fprintf(stderr, "Error: Failed to allocate memory for exec\n");
+			config_error("Failed to allocate memory for exec");
 			return;
 		}
 		config->exec = new_exec;
 
 		config->exec[config->exec_count] = strdup(value);
 		if (!config->exec[config->exec_count]) {
-			fprintf(stderr, "Error: Failed to duplicate exec string\n");
+			config_error("Failed to duplicate exec string");
 			return;
 		}
 
@@ -2164,14 +2223,14 @@ void parse_option(Config *config, char *key, char *value) {
 		char **new_exec_once = realloc(
 			config->exec_once, (config->exec_once_count + 1) * sizeof(char *));
 		if (!new_exec_once) {
-			fprintf(stderr, "Error: Failed to allocate memory for exec_once\n");
+			config_error("Failed to allocate memory for exec_once");
 			return;
 		}
 		config->exec_once = new_exec_once;
 
 		config->exec_once[config->exec_once_count] = strdup(value);
 		if (!config->exec_once[config->exec_once_count]) {
-			fprintf(stderr, "Error: Failed to duplicate exec_once string\n");
+			config_error("Failed to duplicate exec_once string");
 			return;
 		}
 
@@ -2182,8 +2241,7 @@ void parse_option(Config *config, char *key, char *value) {
 			realloc(config->key_bindings,
 					(config->key_bindings_count + 1) * sizeof(KeyBinding));
 		if (!config->key_bindings) {
-			fprintf(stderr,
-					"Error: Failed to allocate memory for key bindings\n");
+			config_error("Failed to allocate memory for key bindings");
 			return;
 		}
 
@@ -2199,7 +2257,7 @@ void parse_option(Config *config, char *key, char *value) {
 				   "^,],%255[^\n]",
 				   mod_str, keysym_str, func_name, arg_value, arg_value2,
 				   arg_value3, arg_value4, arg_value5) < 3) {
-			fprintf(stderr, "Error: Invalid bind format: %s\n", value);
+			config_error("Invalid bind format: %s", value);
 			return;
 		}
 		trim_whitespace(mod_str);
@@ -2246,7 +2304,7 @@ void parse_option(Config *config, char *key, char *value) {
 				free(binding->arg.v3);
 				binding->arg.v3 = NULL;
 			}
-			fprintf(stderr, "Error: Unknown function in bind: %s\n", func_name);
+			config_error("Unknown function in bind: %s", func_name);
 		} else {
 			config->key_bindings_count++;
 			bind_list_add_classic(config, key, value);
@@ -2257,8 +2315,7 @@ void parse_option(Config *config, char *key, char *value) {
 			realloc(config->mouse_bindings,
 					(config->mouse_bindings_count + 1) * sizeof(MouseBinding));
 		if (!config->mouse_bindings) {
-			fprintf(stderr,
-					"Error: Failed to allocate memory for mouse bindings\n");
+			config_error("Failed to allocate memory for mouse bindings");
 			return;
 		}
 
@@ -2275,7 +2332,7 @@ void parse_option(Config *config, char *key, char *value) {
 				   "^,],%255[^\n]",
 				   mod_str, button_str, func_name, arg_value, arg_value2,
 				   arg_value3, arg_value4, arg_value5) < 3) {
-			fprintf(stderr, "Error: Invalid mousebind format: %s\n", value);
+			config_error("Invalid mousebind format: %s", value);
 			return;
 		}
 		trim_whitespace(mod_str);
@@ -2297,7 +2354,7 @@ void parse_option(Config *config, char *key, char *value) {
 		}
 		binding->button = parse_button(button_str);
 		if (second && (!binding->button || !binding->button2)) {
-			fprintf(stderr, "Error: Unknown button in mousebind: %s\n", value);
+			config_error("Unknown button in mousebind: %s", value);
 			return;
 		}
 		binding->arg.v = NULL;
@@ -2319,7 +2376,7 @@ void parse_option(Config *config, char *key, char *value) {
 				free(binding->arg.v3);
 				binding->arg.v3 = NULL;
 			}
-			fprintf(stderr, "Error: Unknown function in mousebind: %s\n",
+			config_error("Unknown function in mousebind: %s",
 					func_name);
 		} else {
 			config->mouse_bindings_count++;
@@ -2330,8 +2387,7 @@ void parse_option(Config *config, char *key, char *value) {
 			realloc(config->axis_bindings,
 					(config->axis_bindings_count + 1) * sizeof(AxisBinding));
 		if (!config->axis_bindings) {
-			fprintf(stderr,
-					"Error: Failed to allocate memory for axis bindings\n");
+			config_error("Failed to allocate memory for axis bindings");
 			return;
 		}
 
@@ -2348,7 +2404,7 @@ void parse_option(Config *config, char *key, char *value) {
 				   "^,],%255[^\n]",
 				   mod_str, dir_str, func_name, arg_value, arg_value2,
 				   arg_value3, arg_value4, arg_value5) < 3) {
-			fprintf(stderr, "Error: Invalid axisbind format: %s\n", value);
+			config_error("Invalid axisbind format: %s", value);
 			return;
 		}
 
@@ -2383,7 +2439,7 @@ void parse_option(Config *config, char *key, char *value) {
 				free(binding->arg.v3);
 				binding->arg.v3 = NULL;
 			}
-			fprintf(stderr, "Error: Unknown function in axisbind: %s\n",
+			config_error("Unknown function in axisbind: %s",
 					func_name);
 		} else {
 			config->axis_bindings_count++;
@@ -2395,8 +2451,7 @@ void parse_option(Config *config, char *key, char *value) {
 										  (config->switch_bindings_count + 1) *
 											  sizeof(SwitchBinding));
 		if (!config->switch_bindings) {
-			fprintf(stderr,
-					"Error: Failed to allocate memory for switch bindings\n");
+			config_error("Failed to allocate memory for switch bindings");
 			return;
 		}
 
@@ -2413,7 +2468,7 @@ void parse_option(Config *config, char *key, char *value) {
 				   "^\n]",
 				   fold_str, func_name, arg_value, arg_value2, arg_value3,
 				   arg_value4, arg_value5) < 3) {
-			fprintf(stderr, "Error: Invalid switchbind format: %s\n", value);
+			config_error("Invalid switchbind format: %s", value);
 			return;
 		}
 		trim_whitespace(fold_str);
@@ -2442,7 +2497,7 @@ void parse_option(Config *config, char *key, char *value) {
 				free(binding->arg.v3);
 				binding->arg.v3 = NULL;
 			}
-			fprintf(stderr, "Error: Unknown function in switchbind: %s\n",
+			config_error("Unknown function in switchbind: %s",
 					func_name);
 		} else {
 			config->switch_bindings_count++;
@@ -2453,8 +2508,7 @@ void parse_option(Config *config, char *key, char *value) {
 			config->gesture_bindings,
 			(config->gesture_bindings_count + 1) * sizeof(GestureBinding));
 		if (!config->gesture_bindings) {
-			fprintf(stderr,
-					"Error: Failed to allocate memory for axis gesturebind\n");
+			config_error("Failed to allocate memory for axis gesturebind");
 			return;
 		}
 
@@ -2471,7 +2525,7 @@ void parse_option(Config *config, char *key, char *value) {
 				   "^,],%255[^,],%255[^\n]",
 				   mod_str, motion_str, fingers_count_str, func_name, arg_value,
 				   arg_value2, arg_value3, arg_value4, arg_value5) < 4) {
-			fprintf(stderr, "Error: Invalid gesturebind format: %s\n", value);
+			config_error("Invalid gesturebind format: %s", value);
 			return;
 		}
 
@@ -2508,7 +2562,7 @@ void parse_option(Config *config, char *key, char *value) {
 				free(binding->arg.v3);
 				binding->arg.v3 = NULL;
 			}
-			fprintf(stderr, "Error: Unknown function in axisbind: %s\n",
+			config_error("Unknown function in axisbind: %s",
 					func_name);
 		} else {
 			config->gesture_bindings_count++;
@@ -2518,14 +2572,18 @@ void parse_option(Config *config, char *key, char *value) {
 	} else if (strncmp(key, "source", 6) == 0) {
 		parse_config_file(config, value);
 	} else {
-		fprintf(stderr, "Error: Unknown key: %s\n", key);
+		config_error("Unknown key: %s", key);
 	}
 }
 
 void parse_config_line(Config *config, const char *line) {
 	char key[256], value[256];
 	if (sscanf(line, "%255[^=]=%255[^\n]", key, value) != 2) {
-		// fprintf(stderr, "Error: Invalid line format: %s\n", line);
+		/* an empty value is fine */
+		if (!strchr(line, '=') && line[strspn(line, " \t\r\n")] &&
+			line[strspn(line, " \t")] != '#')
+			config_error("Not a comment and not key=value: %.*s",
+						 (int32_t)strcspn(line, "\r\n"), line);
 		return;
 	}
 
@@ -2538,7 +2596,7 @@ void parse_config_line(Config *config, const char *line) {
 
 void parse_config_file(Config *config, const char *file_path) {
 	FILE *file;
-	char full_path[1024];
+	char full_path[1024] = "";
 
 	if (file_path[0] == '.' && file_path[1] == '/') {
 		// Relative path
@@ -2552,7 +2610,7 @@ void parse_config_file(Config *config, const char *file_path) {
 		} else {
 			const char *home = getenv("HOME");
 			if (!home) {
-				fprintf(stderr, "Error: HOME environment variable not set.\n");
+				config_error("HOME environment variable not set.");
 				return;
 			}
 			snprintf(full_path, sizeof(full_path), "%s/.config/naitre/%s", home,
@@ -2566,7 +2624,7 @@ void parse_config_file(Config *config, const char *file_path) {
 
 		const char *home = getenv("HOME");
 		if (!home) {
-			fprintf(stderr, "Error: HOME environment variable not set.\n");
+			config_error("HOME environment variable not set.");
 			return;
 		}
 		snprintf(full_path, sizeof(full_path), "%s%s", home, file_path + 1);
@@ -2577,19 +2635,31 @@ void parse_config_file(Config *config, const char *file_path) {
 		file = fopen(file_path, "r");
 	}
 
+	const char *used_path = *full_path ? full_path : file_path;
 	if (!file) {
-		perror("Error opening file");
+		config_error("Cannot open %s: %s", used_path, strerror(errno));
 		return;
 	}
 
+	const char *outer_file = config_file;
+	int32_t outer_line = config_line;
+	config_file = used_path;
+	config_line = 0;
+	config_report_add("Loaded %s\n", used_path);
+
 	char line[512];
+	bool whole = true; /* the last piece ended its line */
 	while (fgets(line, sizeof(line), file)) {
+		config_line += whole;
+		whole = strchr(line, '\n') != NULL;
 		if (line[0] == '#' || line[0] == '\n') {
 			continue;
 		}
 		parse_config_line(config, line);
 	}
 
+	config_file = outer_file;
+	config_line = outer_line;
 	fclose(file);
 }
 
@@ -3328,9 +3398,15 @@ void parse_config(void) {
 		}
 	}
 
+	free(config_report);
+	config_report = NULL;
+	config_errors = 0;
+	config_loading = true;
+
 	set_value_default();
 	if (cli_config_path || !akuten_parse_config(&config))
 		parse_config_file(&config, filename);
+	config_loading = false;
 	set_default_key_bindings(&config);
 	override_config();
 }

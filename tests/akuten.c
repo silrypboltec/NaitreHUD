@@ -501,6 +501,86 @@ static void test_text(void) {
 }
 
 /* Each of these is one mistake, and must not change or crash anything */
+/* What the shell prints for a command of the config */
+static const char *output_of(const char *command) {
+	static char out[256];
+	FILE *p = popen(command, "r");
+	assert(p);
+	out[fread(out, 1, sizeof(out) - 1, p)] = '\0';
+	pclose(p);
+	return out;
+}
+
+/* Functions and references, as the akuten program has them */
+static void test_functions(void) {
+	Config a;
+
+	akuten(&a, "!:=who=it's me=:! !:=hello=hi $who=:! !:=one=1=:!\n"
+			   "!:.all=one, who, 3.:! !:.scroller.presets=0.5.:!\n"
+			   "!:< vars:sh\n"
+			   "  # -> 1..9 is only text here, !:=who=:! too\n"
+			   "  if [ -n \"$hello\" ]; then\n"
+			   "    echo \"$hello,${all[0]}${all[1]}${#all[@]}\"\n"
+			   "  fi\n>:!\n"
+			   "!:< py:python\nimport os\n"
+			   "print(os.environ['all'].split('\\n'))\n>:!\n"
+			   "!:< other:cat\nas it is\n>:!\n"
+			   "!:< r:reload\n!:=vars=:!\n$py\n${other}\n"
+			   "echo !:=who=:! | tr -d \\'\necho '!:=all=:!'\n>:!\n"
+			   "!:< k:keys\nAlt + 1..2 -> run !:=vars=:!\n"
+			   "Alt + x -> run on empty 3 $vars\n>:!\n");
+	CHECK(akuten_errors == 0 && a.exec_count == 5 &&
+			  a.key_bindings_count == 3,
+		  "functions: %d errors", akuten_errors);
+	const char *vars = "hi it's me,1it's me3\n";
+	CHECK(strcmp(output_of(a.exec[0]), vars) == 0, "sh");
+	CHECK(strcmp(output_of(a.exec[1]), "['1', \"it's me\", '3']\n") == 0,
+		  "python");
+	CHECK(strcmp(a.exec[3], "echo it's me | tr -d \\'") == 0, "reference");
+	CHECK(strcmp(a.exec[4], "echo '1, it's me, 3'") == 0, "list");
+	for (int32_t i = 0; i < 3; i++)
+		CHECK(strcmp(output_of(a.key_bindings[i].arg.v), vars) == 0, "key %d",
+			  i);
+	CHECK(strstr(a.bind_list, "Alt + 1..2\trun !:=vars=:!\n"), "keymap: %s",
+		  a.bind_list);
+
+	/* a function that looks for a program must not find itself */
+	akuten(&a, "!:< find:sh\n pgrep -f akuten_find_me || echo none\n>:!\n"
+			   "!:< r:reload\n!:=find=:!\n>:!\n");
+	CHECK(strcmp(output_of(a.exec[0]), "none\n") == 0, "found itself");
+
+	/* the output as a value. The later definition counts, and a function runs
+	 * once, even if something it started keeps running */
+	put("count", "");
+	char text[1024];
+	snprintf(text, sizeof(text),
+			 "!:=border.width=$n=:! !:=border.radius=$n=:!\n"
+			 "!:< n:sh\n echo 5\n>:!\n"
+			 "!:< n:sh\n echo x >> %s\n sleep 5 &\n echo 7\n>:!\n"
+			 "!:< k:keys\nAlt + a -> set border.width $n\n"
+			 "Alt + b -> run echo a$n\n>:!\n",
+			 path_of("count"));
+	akuten(&a, text);
+	CHECK(akuten_errors == 0 && a.borderpx == 7 && a.border_radius == 7,
+		  "output: %d errors, %d", akuten_errors, a.borderpx);
+	CHECK(strcmp(slurp(path_of("count")), "x\n") == 0, "ran more than once");
+	CHECK(a.key_bindings_count == 2 &&
+			  strcmp(a.key_bindings[1].arg.v, "echo a7") == 0,
+		  "output in a command");
+
+	/* failing, too slow, unknown: the line is skipped, with one message */
+	int32_t before = config.borderpx;
+	akuten(&a, "!:=border.width=$bad=:! !:=border.radius=$slow=:!\n"
+			   "!:< bad:sh\n echo 9\n exit 1\n>:!\n"
+			   "!:< slow:sh\n echo 9\n sleep 60\n>:!\n"
+			   "!:< r:reload\necho !:=nothing=:!\necho $bad\n>:!\n"
+			   "!:< k:keys\nAlt + a -> run echo $bad\n>:!\n"
+			   "!:< u:no_such_program\nx\n>:!\n");
+	CHECK(akuten_errors == 6 && a.borderpx == before && a.exec_count == 0 &&
+			  a.key_bindings_count == 0,
+		  "failures: %d errors", akuten_errors);
+}
+
 static void test_mistakes(void) {
 	static const char *texts[] = {
 		"!:=border.width=two=:!", "!:=border.width==:!", "!:=border.with=2=:!",
@@ -509,7 +589,7 @@ static void test_mistakes(void) {
 		"!:=blur.enable=maybe=:!", "!:=pointer.accel=fast=:!",
 		"!:=color.border=red=:!", "!:=color.border=#123=:!", "!:=1a=2=:!",
 		"!:=include=/nonexistent.AKUTEN=:!", "!:< a:keys\nx -> close",
-		"!:< a:sh\necho\n>:!", "!:< :keys\n>:!", "!:< a:keys.\n x -> close\n>:!",
+		"!:< a:kyes\necho\n>:!", "!:< :keys\n>:!", "!:< a:keys.\n x -> close\n>:!",
 		"!:< a:keys\n x close\n>:!", "!:< a:keys\n x ->\n>:!",
 		"!:< a:keys\n -> close\n>:!", "!:< a:keys\n Alt + -> close\n>:!",
 		"!:< a:keys\n Alt -> close\n>:!", "!:< a:keys\n a + b -> close\n>:!",
@@ -702,6 +782,8 @@ static void test_reload(const char *source_dir) {
 			 " app=a, title=b -> monitor=c, open=zoom, close=zoom\n>:!\n"
 			 "!:< screens:monitors\n a -> layout=tile, scale=0\n"
 			 " a -> layout=tile\n>:!\n"
+			 "!:< size:sh\n echo 1\n>:!\n!:=animation.duration.open=$size=:!\n"
+			 "!:< again:reload\n !:=size=:!\n>:!\n"
 			 "!:< mice:devices\n a -> speed=1\n a -> speed=x\n>:!\n");
 	put(".config/naitre/config.AKUTEN", text);
 	free(text);
@@ -731,6 +813,7 @@ int main(int argc, char **argv) {
 	test_keymap();
 	test_rules();
 	test_text();
+	test_functions();
 	test_mistakes();
 	test_examples(argv[1]);
 	test_handbook(argv[1]);

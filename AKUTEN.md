@@ -55,13 +55,15 @@ wayland.windowManager.naitre.akuma.enable = true;
 
 ## Syntax
 
-The whole format has four parts. Everything else in the file is a note for yourself.
+The whole format has six parts. Everything else in the file is a note for yourself.
 
 | You write | It is |
 |---|---|
 | `!:=name=value=:!` | an **option**, or a **variable** of yours |
 | `!:.name=item, item.:!` | a **list** |
 | `!:< name:kind` … `>:!` | a **block** of lines, such as keybinds |
+| `!:< name:sh` … `>:!` | a [**function**](#functions): code of your own |
+| `!:=name=:!` or `$name` | the value of a variable or list, or the output of a function |
 | `;; text` | a **comment** |
 
 ### Options and variables
@@ -81,6 +83,45 @@ A name **with a dot** is an option of NaitreHUD. A name **without a dot** is a v
 ```
 
 Names that you did not define stay as they are, so `$HOME` still reaches the shell.
+
+### Functions
+
+A block whose kind is a language is a function. Its lines are code, and nothing in them is changed. Refer to it with `!:=name=:!` or `$name`.
+
+**As a command.** If the reference is all of a line in `startup` or `reload`, or all that follows `run`, the function runs each time the command does:
+
+```
+!:=wallpaper=~/Pictures/wall.jpg=:!
+
+!:< background:sh
+  if ! pgrep swaybg > /dev/null; then
+    swaybg -m fill -i "${wallpaper/#\~/$HOME}"
+  fi
+>:!
+
+!:< refresh:reload
+  !:=background=:!
+>:!
+
+!:< looks:keys
+  Super + b -> run !:=background=:!
+>:!
+```
+
+**As a value.** Anywhere else, the reference becomes what the function prints. This happens when the config is read:
+
+```
+!:< border:sh
+  if [ "$(date +%H)" -ge 20 ]; then echo 1; else echo 3; fi
+>:!
+
+!:=border.width=$border=:!
+```
+
+- **Languages:** `sh` and `bash` run in bash, `python` in python3. Any other name runs that program with the code on its standard input. Python code starts at the beginning of the line.
+- **Variables and lists** are environment variables of the function, as you wrote them: a `~` stays a `~`. In `sh` and `bash`, lists are arrays, `${name[0]}`. In other languages their items are on separate lines.
+- **Values have 2 seconds.** NaitreHUD waits for them, so do not start programs or call `hud-msg` there. A function that takes longer or does not exit with 0 is reported, and the line that uses it is skipped. Functions run as a command have no limit.
+- A reference in a sentence of your notes runs nothing.
 
 ### Values
 
@@ -134,7 +175,7 @@ If an option is set twice, the later one counts.
     name     kind
 ```
 
-- The **name** is up to you: letters, digits and `_`. Use each name only once, even for different kinds. A later block replaces an earlier one with the same name.
+- The **name** is up to you: letters, digits and `_`. Use each name only once, even for different kinds (functions have names of their own). A later block replaces an earlier one with the same name.
 - The **kind** says what the lines mean:
 
 | Kind | For | A line in it |
@@ -1192,7 +1233,7 @@ Workspaces:
 
 ## If Something Does Not Work
 
-NaitreHUD skips lines that it does not understand and reports them with file and line on its standard error output:
+NaitreHUD skips lines that it does not understand. `hud-msg verify` lists them, with file and line, as of the last start or reload:
 
 ```text
 Error: /home/you/.config/naitre/config.AKUTEN:12: unknown action "clos"
@@ -1203,6 +1244,7 @@ Error: /home/you/.config/naitre/config.AKUTEN:12: unknown action "clos"
 | Nothing of the file is used | Does `~/.config/naitre/akuma.enable` exist? Home Manager creates it with `akuma.enable = true;`. `naitre -c FILE` only reads the `config.conf` format |
 | One option does nothing | Does its name have a dot? `!:=border=2=:!` is only a variable |
 | A whole block is missing | Does it end with `>:!` on a line of its own? Does a later block have the same name? |
+| A function does nothing | Does something refer to it? Only a reference runs it. Is its program installed? |
 | A text is read as an option | Put `!:=` in `` `backticks` `` when you only want to write about it |
 | The keys of the exit script are missing | `include` the files that the `scripts.*` options of Home Manager create |
 | A change needs a new login | The background color, XWayland, explicit sync and HDR are only read at the start |

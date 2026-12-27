@@ -7,6 +7,10 @@
  *   !:< apps:keys                      block, the word after ":" is its kind
  *     Alt + Return -> run kitty
  *   >:!
+ *   !:< greet:sh                       function, its kind is a language
+ *     echo hello
+ *   >:!
+ *   !:=greet=:! or $greet              reference to any of these
  *   ;; comment, and everything else is prose
  *
  * This file only knows syntax and names. The values go into the same Config as
@@ -359,13 +363,15 @@ static const AkutenAction akuten_actions[] = {
 	{"quit", "quit", ""},
 };
 
-enum { AkutenVar, AkutenList, AkutenBlock, AkutenConf };
+enum { AkutenVar, AkutenList, AkutenFunction, AkutenBlock, AkutenConf };
 
 typedef struct {
 	int32_t type;
 	char *name;	 /* AkutenConf: the path */
-	char *value; /* AkutenBlock: its lines */
-	char *kind;	 /* AkutenBlock: the word after ":" */
+	char *value; /* AkutenBlock and AkutenFunction: its lines */
+	char *kind;	 /* the same two: the word after ":" */
+	bool ran;
+	char *output; /* AkutenFunction: once it ran, NULL if it failed */
 	char *file;
 	int32_t line;
 } AkutenItem;
@@ -382,11 +388,9 @@ static int32_t akuten_errors; /* in the last config, for the test */
 static void akuten_error(const AkutenDoc *doc, const char *fmt, ...) {
 	va_list ap;
 	akuten_errors++;
-	fprintf(stderr, "Error: %s:%d: ", doc->file, doc->line);
 	va_start(ap, fmt);
-	vfprintf(stderr, fmt, ap);
+	config_error_at(doc->file, doc->line, fmt, ap);
 	va_end(ap);
-	fputc('\n', stderr);
 }
 
 #define AKUTEN_APPEND(array, count, item)                                      \
@@ -414,6 +418,14 @@ static void akuten_put(AkutenText *t, const char *s, size_t len) {
 	t->s[t->len] = '\0';
 }
 
+/* Adds s in single quotes, for the shell */
+static void akuten_quote(AkutenText *t, const char *s) {
+	akuten_put(t, "'", 1);
+	for (; *s; s++)
+		akuten_put(t, *s == '\'' ? "'\\''" : s, *s == '\'' ? 4 : 1);
+	akuten_put(t, "'", 1);
+}
+
 static void akuten_add(AkutenDoc *doc, int32_t type, const char *name,
 					   size_t len, char *value, char *kind) {
 	AkutenItem item = {.type = type,
@@ -430,6 +442,7 @@ static void akuten_free(AkutenDoc *doc) {
 		free(doc->items[i].name);
 		free(doc->items[i].value);
 		free(doc->items[i].kind);
+		free(doc->items[i].output);
 		free(doc->items[i].file);
 	}
 	free(doc->items);
@@ -445,47 +458,289 @@ static size_t akuten_name_len(const char *s) {
 	return n;
 }
 
-/* Replaces $name and ${name} by the variable of that name. Other names stay, as
- * they are most likely meant for the shell. */
-static char *akuten_expand(const AkutenDoc *doc, const char *s, int32_t depth) {
+static const char *akuten_kinds[] = {
+	"keys",	   "mouse",	  "scroll",	  "swipe",	  "lid",	 "windows",
+	"layers",  "devices", "monitors", "workspaces", "startup", "reload"};
+
+/* Whether a block of this kind is a function: sh, python, or any program that
+ * reads code from its standard input */
+static bool akuten_is_language(const char *kind) {
+	static const char *known[] = {"sh", "bash", "python", "py"};
+	const char *path = getenv("PATH");
+	char file[1024];
+
+	if (strncmp(kind, "keys.", 5) == 0 || strchr(kind, '/'))
+		return false;
+	for (size_t i = 0; i < LENGTH(akuten_kinds); i++)
+		if (strcmp(kind, akuten_kinds[i]) == 0)
+			return false;
+	for (size_t i = 0; i < LENGTH(known); i++)
+		if (strcmp(kind, known[i]) == 0)
+			return true;
+	while (path && *path) {
+		size_t len = strcspn(path, ":");
+		snprintf(file, sizeof(file), "%.*s/%s", (int)len, path, kind);
+		if (len && access(file, X_OK) == 0)
+			return true;
+		path += len + (path[len] == ':');
+	}
+	return false;
+}
+
+/* What a reference to this name means: the last definition of it */
+static AkutenItem *akuten_lookup(const AkutenDoc *doc, const char *name,
+								 size_t len) {
+	for (int32_t i = doc->count - 1; len && i >= 0; i--) {
+		AkutenItem *it = &doc->items[i];
+		if (it->type <= AkutenFunction && strlen(it->name) == len &&
+			strncmp(it->name, name, len) == 0)
+			return it;
+	}
+	return NULL;
+}
+
+static char *akuten_join(const AkutenDoc *doc, const char *list,
+						 int32_t depth, const char *separator, bool quote,
+						 bool keep);
+static char *akuten_output(const AkutenDoc *doc, AkutenItem *function);
+
+/* Replaces $name, ${name} and !:=name=:! by what they stand for. A $name that
+ * is not defined stays, as it is most likely meant for the shell. With keep,
+ * functions do not run, and references to them become !:=name=:!. After a
+ * mistake akuten_errors is higher than before. */
+static char *akuten_expand(const AkutenDoc *doc, const char *s, int32_t depth,
+						   bool keep) {
 	AkutenText out = {0};
 	akuten_put(&out, "", 0);
 
 	while (*s) {
-		const char *var = s + 1 + (s[0] == '$' && s[1] == '{');
+		bool ref = strncmp(s, "!:=", 3) == 0;
+		const char *name = ref ? s + 3 : s + 1 + (s[0] == '$' && s[1] == '{');
+		const char *end = NULL;
 		size_t len = 0;
-		const char *value = NULL;
 
-		if (*s == '$' && depth < 8) {
-			while (isalnum((unsigned char)var[len]) || var[len] == '_')
+		if (ref) {
+			len = akuten_name_len(name);
+			if (len && strncmp(name + len, "=:!", 3) == 0)
+				end = name + len + 3;
+		} else if (*s == '$') {
+			while (isalnum((unsigned char)name[len]) || name[len] == '_')
 				len++;
-			if (s[1] != '{' || var[len] == '}') {
-				for (int32_t i = doc->count - 1; len && !value && i >= 0; i--) {
-					AkutenItem *it = &doc->items[i];
-					if (it->type == AkutenVar && strlen(it->name) == len &&
-						strncmp(it->name, var, len) == 0)
-						value = it->value;
-				}
-			}
+			if (s[1] != '{' || name[len] == '}')
+				end = name + len + (s[1] == '{');
 		}
-		if (value) {
-			char *inner = akuten_expand(doc, value, depth + 1);
-			akuten_put(&out, inner, strlen(inner));
+
+		AkutenItem *it =
+			end && depth < 8 ? akuten_lookup(doc, name, len) : NULL;
+		if (it) {
+			char *inner;
+			if (it->type == AkutenVar) {
+				inner = akuten_expand(doc, it->value, depth + 1, keep);
+			} else if (it->type == AkutenList) {
+				inner = akuten_join(doc, it->value, depth + 1, ", ", false,
+									keep);
+			} else if (keep) {
+				AkutenText text = {0};
+				akuten_put(&text, "!:=", 3);
+				akuten_put(&text, name, len);
+				akuten_put(&text, "=:!", 3);
+				inner = text.s;
+			} else {
+				inner = akuten_output(doc, it);
+			}
+			if (inner)
+				akuten_put(&out, inner, strlen(inner));
 			free(inner);
-			s = var + len + (s[1] == '{');
+			s = end;
 		} else {
+			if (ref && end && depth < 8)
+				akuten_error(doc, "nothing is called %.*s", (int)len, name);
 			akuten_put(&out, s++, 1);
 		}
 	}
 	return out.s;
 }
 
+/* A list as text. An item may be the name of a variable, as in every AKUTEN
+ * file. */
+static char *akuten_join(const AkutenDoc *doc, const char *list,
+						 int32_t depth, const char *separator, bool quote,
+						 bool keep) {
+	AkutenText out = {0};
+	char *copy = strdup(list), *save = NULL;
+
+	akuten_put(&out, "", 0);
+	for (char *p = strtok_r(copy, ",", &save); p;
+		 p = strtok_r(NULL, ",", &save)) {
+		trim_whitespace(p);
+		AkutenItem *it = akuten_lookup(doc, p, strlen(p));
+		char *item = akuten_expand(
+			doc, it && it->type == AkutenVar ? it->value : p, depth, keep);
+		if (out.len)
+			akuten_put(&out, separator, strlen(separator));
+		if (quote)
+			akuten_quote(&out, item);
+		else
+			akuten_put(&out, item, strlen(item));
+		free(item);
+	}
+	free(copy);
+	return out.s;
+}
+
+/* The shell command that runs a function. As with the akuten program, it has
+ * all variables in its environment, and bash gets lists as arrays. With exec
+ * and the code as input, "pgrep -f" in a function does not find the function.
+ * No line of the code can be ">:!", as that ends the block. */
+static char *akuten_call(const AkutenDoc *doc, const AkutenItem *function) {
+	const char *kind = function->kind;
+	bool bash = strcmp(kind, "sh") == 0 || strcmp(kind, "bash") == 0;
+	bool python = strcmp(kind, "python") == 0 || strcmp(kind, "py") == 0;
+	AkutenText code = {0}, out = {0};
+
+	akuten_put(&code, "", 0);
+	akuten_put(&out, "exec env", 8);
+	for (int32_t i = 0; i < doc->count; i++) {
+		const AkutenItem *it = &doc->items[i];
+		size_t len = strlen(it->name);
+		if ((it->type != AkutenVar && it->type != AkutenList) ||
+			akuten_lookup(doc, it->name, len) != it)
+			continue;
+
+		char *value = it->type == AkutenVar
+						  ? akuten_expand(doc, it->value, 0, true)
+						  : akuten_join(doc, it->value, 0, "\n", false, true);
+		AkutenText set = {0};
+		akuten_put(&set, it->name, len);
+		akuten_put(&set, "=", 1);
+		akuten_put(&set, value, strlen(value));
+		akuten_put(&out, " ", 1);
+		akuten_quote(&out, set.s);
+		free(set.s);
+		free(value);
+
+		if (bash && it->type == AkutenList && !strchr(it->name, '.')) {
+			char *items = akuten_join(doc, it->value, 0, " ", true, true);
+			akuten_put(&code, it->name, len);
+			akuten_put(&code, "=(", 2);
+			akuten_put(&code, items, strlen(items));
+			akuten_put(&code, ")\n", 2);
+			free(items);
+		}
+	}
+	akuten_put(&code, function->value, strlen(function->value));
+
+	const char *program = bash ? "bash" : python ? "python3" : kind;
+	akuten_put(&out, " ", 1);
+	akuten_put(&out, program, strlen(program));
+	akuten_put(&out, " - <<'>:!'\n", 11);
+	akuten_put(&out, code.s, code.len);
+	akuten_put(&out, ">:!\n", 4);
+	free(code.s);
+	return out.s;
+}
+
+/* What a function prints, or NULL after an error. It runs once per reading of
+ * the config.
+ * shortcut: NaitreHUD stands still meanwhile, for AKUTEN_TIMEOUT at most. Read
+ * the output in the event loop if functions need longer. */
+#define AKUTEN_TIMEOUT 2000 /* ms */
+#define AKUTEN_OUTPUT_MAX (1 << 20)
+
+static char *akuten_output(const AkutenDoc *doc, AkutenItem *function) {
+	int32_t fds[2], status = -1;
+
+	if (!function->ran && pipe(fds) == 0) {
+		char *command = akuten_call(doc, function), buf[4096];
+		AkutenText out = {0};
+		struct timespec start, now;
+		sigset_t child, old;
+		ssize_t got = -1;
+
+		akuten_put(&out, "", 0);
+		clock_gettime(CLOCK_MONOTONIC, &start);
+		/* handlesig would take the exit status */
+		sigemptyset(&child);
+		sigaddset(&child, SIGCHLD);
+		sigprocmask(SIG_BLOCK, &child, &old);
+
+		pid_t pid = fork();
+		if (pid == 0) {
+			sigprocmask(SIG_SETMASK, &old, NULL);
+			setsid();
+			dup2(fds[1], STDOUT_FILENO);
+			close(fds[0]);
+			close(fds[1]);
+			execlp("sh", "sh", "-c", command, (char *)NULL);
+			_exit(127);
+		}
+		close(fds[1]);
+		fcntl(fds[0], F_SETFL, O_NONBLOCK);
+
+		/* until it ends, not until the pipe closes: a program that it started
+		 * in the background may keep that open */
+		while (pid > 0) {
+			bool ended = waitpid(pid, &status, WNOHANG) != 0;
+			while (out.len < AKUTEN_OUTPUT_MAX &&
+				   (got = read(fds[0], buf, sizeof(buf))) > 0)
+				akuten_put(&out, buf, got);
+			if (ended)
+				break;
+
+			clock_gettime(CLOCK_MONOTONIC, &now);
+			if (out.len >= AKUTEN_OUTPUT_MAX ||
+				(now.tv_sec - start.tv_sec) * 1000 +
+						(now.tv_nsec - start.tv_nsec) / 1000000 >=
+					AKUTEN_TIMEOUT) {
+				kill(-pid, SIGKILL);
+				waitpid(pid, NULL, 0);
+				status = -1;
+				break;
+			}
+			struct pollfd in = {.fd = fds[0], .events = POLLIN};
+			poll(&in, got != 0, 10); /* got == 0: it closed its output */
+		}
+		sigprocmask(SIG_SETMASK, &old, NULL);
+		close(fds[0]);
+		free(command);
+
+		function->ran = true;
+		while (out.len && isspace((unsigned char)out.s[out.len - 1]))
+			out.s[--out.len] = '\0';
+		if (status == 0)
+			function->output = out.s;
+		else
+			free(out.s);
+	}
+	if (!function->output) {
+		akuten_error(doc, "the function %s failed or took over %d seconds",
+					 function->name, AKUTEN_TIMEOUT / 1000);
+		return NULL;
+	}
+	return strdup(function->output);
+}
+
+/* A shell command from the config. A function that is all of the command runs
+ * whenever the command does, any other is replaced by its output now. */
+static char *akuten_command(const AkutenDoc *doc, const char *s) {
+	size_t len = strncmp(s, "!:=", 3) == 0 ? akuten_name_len(s + 3) : 0;
+	AkutenItem *it = len && strcmp(s + 3 + len, "=:!") == 0
+						 ? akuten_lookup(doc, s + 3, len)
+						 : NULL;
+
+	if (it && it->type == AkutenFunction)
+		return akuten_call(doc, it);
+	return akuten_expand(doc, s, 0, false);
+}
+
 static bool akuten_read(AkutenDoc *doc, const char *path, int32_t depth);
 
 static void akuten_include(AkutenDoc *doc, const char *list, int32_t depth) {
-	char *paths = akuten_expand(doc, list, 0), *save = NULL;
+	int32_t errors = akuten_errors;
+	char *paths = akuten_expand(doc, list, 0, false), *save = NULL;
 
-	for (char *p = strtok_r(paths, ",", &save); p;
+	for (char *p = errors == akuten_errors ? strtok_r(paths, ",", &save) : NULL;
+		 p;
 		 p = strtok_r(NULL, ",", &save)) {
 		const char *home = getenv("HOME");
 		char full[1024];
@@ -565,6 +820,7 @@ static bool akuten_read(AkutenDoc *doc, const char *path, int32_t depth) {
 	if (!file)
 		return false;
 
+	config_report_add("Loaded %s\n", path);
 	const char *outer_file = doc->file;
 	int32_t outer_line = doc->line;
 	char **lines = NULL, *line = NULL;
@@ -620,7 +876,8 @@ static bool akuten_read(AkutenDoc *doc, const char *path, int32_t depth) {
 			akuten_put(&body, lines[j], strlen(lines[j]));
 			akuten_put(&body, "\n", 1);
 		}
-		akuten_add(doc, AkutenBlock, name, len, body.s, strdup(kind));
+		akuten_add(doc, akuten_is_language(kind) ? AkutenFunction : AkutenBlock,
+				   name, len, body.s, strdup(kind));
 		i = end;
 	}
 
@@ -875,6 +1132,7 @@ static FuncType akuten_action(const AkutenDoc *doc, char *text, Arg *arg) {
 	int32_t count = 0;
 	const char *missing = "0";
 	FuncType func = NULL;
+	int32_t errors = akuten_errors;
 
 	for (size_t i = 0; i < LENGTH(akuten_actions); i++) {
 		size_t len = strlen(akuten_actions[i].name);
@@ -889,8 +1147,14 @@ static FuncType akuten_action(const AkutenDoc *doc, char *text, Arg *arg) {
 		return NULL;
 	}
 
-	char *rest = text + longest;
+	bool shell = strcmp(action->classic, "spawn_shell") == 0 ||
+				 strcmp(action->classic, "spawn_on_empty") == 0;
+	char *expanded =
+		shell ? NULL : akuten_expand(doc, text + longest, 0, false);
+	char *rest = shell ? text + longest : expanded;
 	char *specs = strdup(action->args), *save = NULL;
+	if (errors != akuten_errors)
+		goto done;
 	for (char *spec = strtok_r(specs, " ", &save); spec;
 		 spec = strtok_r(NULL, " ", &save)) {
 		const char *want = NULL;
@@ -907,8 +1171,11 @@ static FuncType akuten_action(const AkutenDoc *doc, char *text, Arg *arg) {
 							 action->name);
 				goto done;
 			}
-			values[count++] = strdup(rest);
+			values[count++] =
+				shell ? akuten_command(doc, rest) : strdup(rest);
 			rest += strlen(rest);
+			if (errors != akuten_errors)
+				goto done;
 			continue;
 		}
 
@@ -1015,6 +1282,7 @@ done:
 	for (int32_t i = 0; i < 5; i++)
 		free(values[i]);
 	free(specs);
+	free(expanded);
 	return func;
 }
 
@@ -1384,17 +1652,18 @@ static void akuten_note(Config *config, const AkutenItem *block, char *keys,
 
 static void akuten_block(AkutenDoc *doc, Config *config,
 						 const AkutenItem *item) {
-	static const char *kinds[] = {"keys",	 "mouse",	"scroll",	  "swipe",
-								  "lid",	 "windows", "layers",	  "devices",
-								  "monitors", "workspaces", "startup", "reload"};
 	const char *kind = item->kind;
 	bool known = strncmp(kind, "keys.", 5) == 0 && kind[5] &&
 				 strlen(kind + 5) < sizeof(config->keymode);
 	bool commands = strcmp(kind, "startup") == 0 || strcmp(kind, "reload") == 0;
 	bool ranges = strncmp(kind, "keys", 4) == 0 || strcmp(kind, "workspaces") == 0;
+	/* akuten_action and akuten_command take care of the functions in these */
+	bool keep = commands || strncmp(kind, "keys", 4) == 0 ||
+				strcmp(kind, "mouse") == 0 || strcmp(kind, "scroll") == 0 ||
+				strcmp(kind, "swipe") == 0 || strcmp(kind, "lid") == 0;
 
-	for (size_t i = 0; i < LENGTH(kinds); i++)
-		known = known || strcmp(kinds[i], kind) == 0;
+	for (size_t i = 0; i < LENGTH(akuten_kinds); i++)
+		known = known || strcmp(akuten_kinds[i], kind) == 0;
 	if (!known) {
 		akuten_error(doc, "block %s is of the unknown kind \"%s\"", item->name,
 					 kind);
@@ -1404,19 +1673,24 @@ static void akuten_block(AkutenDoc *doc, Config *config,
 	for (const char *s = item->value; *s; s += strcspn(s, "\n") + 1) {
 		doc->line++;
 		char *raw = strndup(s, strcspn(s, "\n"));
-		char *line = akuten_expand(doc, raw, 0);
 		trim_whitespace(raw);
+		bool note = !*raw || strncmp(raw, ";;", 2) == 0;
+		int32_t errors = akuten_errors;
+		char *line = note ? strdup("") : akuten_expand(doc, raw, 0, keep);
 		trim_whitespace(line);
 
 		char *right = strstr(line, "->");
-		if (!*raw || strncmp(raw, ";;", 2) == 0) {
+		if (note || errors != akuten_errors) {
 			/* nothing to do */
 		} else if (commands) {
-			if (strcmp(kind, "startup") == 0)
+			char *command = akuten_command(doc, line);
+			if (errors != akuten_errors)
+				free(command);
+			else if (strcmp(kind, "startup") == 0)
 				AKUTEN_APPEND(config->exec_once, config->exec_once_count,
-							  strdup(line));
+							  command);
 			else
-				AKUTEN_APPEND(config->exec, config->exec_count, strdup(line));
+				AKUTEN_APPEND(config->exec, config->exec_count, command);
 		} else if (!right) {
 			akuten_error(doc, "expected -> in \"%s\"", line);
 		} else {
@@ -1461,38 +1735,19 @@ static void akuten_block(AkutenDoc *doc, Config *config,
 	}
 }
 
-/* A list as text. An item may be the name of a variable, as in every AKUTEN
- * file. */
-static char *akuten_join(const AkutenDoc *doc, const char *list) {
-	AkutenText out = {0};
-	char *copy = strdup(list), *save = NULL;
-
-	akuten_put(&out, "", 0);
-	for (char *p = strtok_r(copy, ",", &save); p;
-		 p = strtok_r(NULL, ",", &save)) {
-		trim_whitespace(p);
-		for (int32_t i = doc->count - 1; i >= 0; i--)
-			if (doc->items[i].type == AkutenVar &&
-				strcmp(doc->items[i].name, p) == 0) {
-				p = doc->items[i].value;
-				break;
-			}
-		if (out.len)
-			akuten_put(&out, ",", 1);
-		akuten_put(&out, p, strlen(p));
-	}
-	free(copy);
-	return out.s;
-}
-
 static void akuten_option(AkutenDoc *doc, Config *config,
 						  const AkutenItem *item) {
-	char *joined = item->type == AkutenList ? akuten_join(doc, item->value)
-											: strdup(item->value);
-	char *value = akuten_expand(doc, joined, 0);
+	/* functions are for those who use the variable */
+	bool keep = !strchr(item->name, '.');
+	int32_t errors = akuten_errors;
+	char *value = item->type == AkutenList
+					  ? akuten_join(doc, item->value, 0, ",", false, keep)
+					  : akuten_expand(doc, item->value, 0, keep);
 	trim_whitespace(value);
 
-	if (strncmp(item->name, "env.", 4) == 0 && item->name[4]) {
+	if (errors != akuten_errors) {
+		/* nothing to do */
+	} else if (strncmp(item->name, "env.", 4) == 0 && item->name[4]) {
 		ConfigEnv *env = ecalloc(1, sizeof(*env));
 		env->type = strdup(item->name + 4);
 		env->value = strdup(value);
@@ -1514,7 +1769,6 @@ static void akuten_option(AkutenDoc *doc, Config *config,
 		free(classic);
 	}
 	free(value);
-	free(joined);
 }
 
 /* A later definition replaces an earlier one */
@@ -1538,10 +1792,11 @@ static bool akuten_parse_file(Config *config, const char *path) {
 	for (int32_t blocks = 0; blocks < 2; blocks++) {
 		for (int32_t i = 0; i < doc.count; i++) {
 			const AkutenItem *it = &doc.items[i], *by;
-			if ((it->type == AkutenBlock) != blocks)
+			if (it->type == AkutenFunction ||
+				(it->type == AkutenBlock) != blocks)
 				continue;
-			doc.file = it->file;
-			doc.line = it->line;
+			doc.file = config_file = it->file;
+			doc.line = config_line = it->line;
 			if ((by = akuten_replaced(&doc, i))) {
 				if (blocks)
 					akuten_error(&doc,
@@ -1557,6 +1812,7 @@ static bool akuten_parse_file(Config *config, const char *path) {
 			}
 		}
 	}
+	config_file = NULL;
 	akuten_free(&doc);
 	return true;
 }
@@ -1575,6 +1831,6 @@ static bool akuten_parse_config(Config *config) {
 	snprintf(path, sizeof(path), "%s/.config/naitre/config.AKUTEN", home);
 	if (akuten_parse_file(config, path))
 		return true;
-	fprintf(stderr, "Error: cannot read %s, using config.conf\n", path);
+	config_error("cannot read %s, using config.conf", path);
 	return false;
 }

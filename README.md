@@ -332,6 +332,25 @@ Installing without Nix: the second build needs wlroots 0.20, and `naitre` looks 
 meson setup build-hdr -Dhdr=true && ninja -C build-hdr install
 ```
 
+## Checking the Configuration
+`hud-msg verify` lists the files that NaitreHUD read when it started or last reloaded, with the mistakes in them, and fails if there are any. Reload first if you changed something since.
+```
+$ hud-msg verify
+Loaded /home/you/.config/naitre/config.AKUTEN
+Error: /home/you/.config/naitre/config.AKUTEN:12: unknown action "clos"
+1 error
+```
+`hud-msg get all-layers` shows the current layout of every workspace, by the symbols of the layouts. With several monitors, each has a block of its own, such as `layouts_DP_1`.
+```
+$ hud-msg get all-layers
+;; AKUTEN 1
+!:< layouts:workspaces
+  1..7 -> S
+  8    -> VS
+  9    -> INF
+>:!
+```
+
 ## Akuma Tenshi Configuration
 > Experimental. `config.conf` keeps working exactly as before.
 

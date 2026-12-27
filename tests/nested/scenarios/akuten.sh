@@ -14,9 +14,14 @@ start "!:=color.focused=#112233=:!" \
 	"  Alt + e      -> mode extra" \
 	"  Alt + R      -> reload" ">:!" \
 	"!:< c:keys.extra" "  k -> run echo mode >> \$out" "  Escape -> mode default" ">:!" \
-	"!:=mistake.here=1=:!"
+	"!:=mistake.here=1=:!" \
+	"!:< once:sh" "  if [ ! -e \$out.flag ]; then" "    touch \$out.flag; echo flagged >> \$out" \
+	"    exec sleep 1000" "  fi" ">:!" \
+	"!:< r:reload" "  !:=once=:!" ">:!" \
+	"!:< wide:sh" "  echo 10" ">:!" "!:=gaps.outer.horizontal=\$wide=:!"
 last() { tail -n "${1:-1}" "$TMP/out"; }
-check "startup" "$(last)" "started, once"
+check "startup" "$(grep -c "started, once" "$TMP/out")" 1
+check "function at the start" "$(grep -c flagged "$TMP/out")" 1
 check "exec-once of an included .conf" "$(cat "$TMP/once")" "from conf"
 term "sleep 100"
 check "border" "$(pixel 640 15)" 112233
@@ -33,6 +38,8 @@ sed -i 's/#112233/#778899/' "$F"
 input a:r s:500
 check "reload" "$(pixel 640 15)" 778899
 check "startup only once" "$(grep -c started "$TMP/out")" 1
+check "function decides on reload" "$(grep -c flagged "$TMP/out")" 1
+check "output on reload" "$(grep -c 'function wide failed' "$OUT/$T.log")" 0
 input a:r s:300 a:r s:300
 
 # without the marker of Home Manager, config.conf counts

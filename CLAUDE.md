@@ -53,7 +53,7 @@ Declare it in `bind_declare.h`, define it in `bind_define.h` (or its feature's f
 
 ### The classic parser: things to know
 - Leave its behaviour alone: `config.conf` has to keep working as it is. New syntax belongs in `akuten.h`.
-- Errors go to standard error only. Unknown keys in a `windowrule` or `layerrule` are ignored without a message (the app id is `appid`, not `app_id`).
+- Report mistakes with `config_error`, never with `fprintf`: it adds file and line, and keeps the message for `hud-msg verify`.
 - `monitorrule` takes 11 values by position, not `name:value` pairs as the other rules do.
 - Every key binding that matches runs, not only the first. Two lines with the same key are allowed.
 - `setoption` appends `,0,0,0` to the value, so a parser of text values has to stop at the first comma, as `parse_accel_profile` does.
@@ -72,11 +72,15 @@ The second format, with the syntax of Akuma Tenshi. It is read if the file `~/.c
 | Function | Does |
 |---|---|
 | `akuten_scan` | Finds `!:=` and `!:.` definitions in a line of text |
-| `akuten_expand` | Inserts `$name`. Unknown names stay, for the shell |
+| `akuten_expand` | Inserts `$name` and `!:=name=:!`. An unknown `$name` stays, for the shell. With `keep`, functions stay references |
+| `akuten_call` | The shell command that runs a function, see below |
+| `akuten_output` | Runs a function while the config is read, and returns what it prints |
 | `akuten_value` | Checks a value and converts it to the classic notation, by the type in the table |
 | `akuten_action` | `move to workspace 3` to a function and its `Arg`. The longest name that fits wins |
 | `akuten_block_line` | One line of a block, calls the function for its kind |
-| `akuten_error` | Every message goes through it: file, line, and it counts for the tests |
+| `akuten_error` | Every message goes through it: file, line, `hud-msg verify`, and it counts for the tests |
+
+**Functions.** A block of the kind `sh`, `python` or any program in `PATH` is an `AkutenFunction`. A reference that is all of a shell command becomes `akuten_call`, so it runs with the command and without a time limit. Everywhere else its output is inserted, which blocks the compositor for up to `AKUTEN_TIMEOUT`. The reference for the behaviour is the `akuten` program of Akuma. New places for shell commands go through `akuten_command`.
 
 **Tables.** `akuten_options`, `akuten_window_matches`, `akuten_window_rules`, `akuten_layer_rules`, `akuten_workspace_rules`, `akuten_device_rules` and `akuten_actions` hold the new name, the classic name and the type. The letters for types are explained at `AkutenName` and `AkutenAction`. Settings of `monitors` are in `akuten_monitor`.
 

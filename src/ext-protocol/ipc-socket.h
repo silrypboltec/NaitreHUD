@@ -14,8 +14,13 @@
  *   cell <command>                           run a cell command in the focused
  *                                            cell, reply when it ends, close
  *
- * Replies are newline-terminated JSON, except for cell: a line with "ok" or
- * "error", then the text as it is.
+ *   get all-layers                           the layout of every workspace, as
+ *                                            text like a config.AKUTEN
+ *   verify                                   what was wrong with the config when
+ *                                            it was loaded
+ *
+ * Replies are newline-terminated JSON, except for all-layers, and for cell and
+ * verify: a line with "ok" or "error", then the text as it is.
  */
 #include <fcntl.h>
 #include <sys/socket.h>
@@ -228,6 +233,51 @@ static char *ipc_layouts_json(void) {
 	return b.p;
 }
 
+/* The layout of every workspace. Neighbours with the same one share a line. */
+static char *ipc_layers_text(void) {
+	IpcBuf b = {0};
+	Monitor *m;
+	int32_t monitors = 0;
+
+	wl_list_for_each(m, &mons, link) monitors += m->wlr_output->enabled;
+
+	ipc_buf_put(&b, ";; AKUTEN 1");
+	wl_list_for_each(m, &mons, link) {
+		char keys[LENGTH(tags)][24];
+		const Layout *used[LENGTH(tags)];
+		int32_t lines = 0, width = 0;
+
+		if (!m->wlr_output->enabled)
+			continue;
+		for (int32_t t = 1, last; t <= LENGTH(tags); t = last + 1) {
+			const Layout *lt = m->pertag->ltidxs[t];
+			for (last = t; last < LENGTH(tags) &&
+						   m->pertag->ltidxs[last + 1] == lt;)
+				last++;
+			int32_t len = last > t ? snprintf(keys[lines], sizeof(keys[0]),
+											  "%d..%d", t, last)
+								   : snprintf(keys[lines], sizeof(keys[0]),
+											  "%d", t);
+			width = MAX(width, len);
+			used[lines++] = lt;
+		}
+
+		ipc_buf_put(&b, "\n!:< layouts");
+		if (monitors > 1) {
+			/* names of blocks have no "-" */
+			ipc_buf_put(&b, "_");
+			for (const char *s = m->wlr_output->name; *s; s++)
+				ipc_buf_put(&b, "%c", isalnum((unsigned char)*s) ? *s : '_');
+		}
+		ipc_buf_put(&b, ":workspaces\n");
+		for (int32_t i = 0; i < lines; i++)
+			ipc_buf_put(&b, "  %-*s -> %s\n", width, keys[i],
+						used[i]->symbol);
+		ipc_buf_put(&b, ">:!");
+	}
+	return b.p;
+}
+
 /* ---- connections ---- */
 
 static void cell_asker_gone(IpcConn *conn);
@@ -306,7 +356,17 @@ static void ipc_handle_line(IpcConn *conn, char *line) {
 		}
 		return;
 	}
-	if (!strncmp(line, "dispatch ", 9)) {
+	if (!strcmp(line, "verify")) {
+		IpcBuf b = {0};
+		ipc_buf_put(&b, "%s\n%s", config_errors ? "error" : "ok",
+					config_report ? config_report : "");
+		if (config_errors)
+			ipc_buf_put(&b, "%d error%s", config_errors,
+						config_errors == 1 ? "" : "s");
+		else
+			ipc_buf_put(&b, "No errors");
+		reply = b.p;
+	} else if (!strncmp(line, "dispatch ", 9)) {
 		ok = ipc_dispatch(line + 9);
 		reply = strdup(ok ? "{\"success\":true}"
 						  : "{\"success\":false,\"error\":\"unknown dispatch\"}");
@@ -323,6 +383,8 @@ static void ipc_handle_line(IpcConn *conn, char *line) {
 				conn->watch = IPC_WATCH_CLIENTS;
 		} else if (!watch && !strcmp(target, "layouts")) {
 			reply = ipc_layouts_json();
+		} else if (!watch && !strcmp(target, "all-layers")) {
+			reply = ipc_layers_text();
 		}
 	}
 	if (!reply)
