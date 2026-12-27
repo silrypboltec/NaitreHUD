@@ -579,12 +579,22 @@ struct dwl_input_method_relay *dwl_im_relay_create() {
 	relay->popup_tree = wlr_scene_tree_create(&scene->tree);
 
 	relay->new_text_input.notify = handle_new_text_input;
+#ifdef NAITRE_HDR /* renamed in wlroots 0.20 */
+	wl_signal_add(&text_input_manager->events.new_text_input,
+				  &relay->new_text_input);
+#else
 	wl_signal_add(&text_input_manager->events.text_input,
 				  &relay->new_text_input);
+#endif
 
 	relay->new_input_method.notify = handle_new_input_method;
+#ifdef NAITRE_HDR
+	wl_signal_add(&input_method_manager->events.new_input_method,
+				  &relay->new_input_method);
+#else
 	wl_signal_add(&input_method_manager->events.input_method,
 				  &relay->new_input_method);
+#endif
 
 	relay->focused_surface_destroy.notify = handle_focused_surface_destroy;
 

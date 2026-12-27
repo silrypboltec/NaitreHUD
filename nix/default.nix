@@ -26,6 +26,7 @@
   libGL,
   enableXWayland ? true,
   debug ? false,
+  naitre-hdr ? null, # started for the config option hdr=1
 }:
 stdenv.mkDerivation {
   pname = "naitre";
@@ -42,7 +43,7 @@ stdenv.mkDerivation {
     (lib.mesonOption "tesseract" (lib.getExe (tesseract.override {enableLanguages = ["eng"];})))
     (lib.mesonOption "grim" (lib.getExe grim))
     (lib.mesonOption "wl-copy" (lib.getExe' wl-clipboard "wl-copy"))
-  ];
+  ] ++ lib.optional (naitre-hdr != null) (lib.mesonOption "naitre-hdr" (lib.getExe naitre-hdr));
 
   nativeBuildInputs = [
     meson
@@ -76,6 +77,8 @@ stdenv.mkDerivation {
   # dms/Dux call `mmsg` for Mango's socket commands; hud-msg speaks the same ones.
   postInstall = ''
     ln -s hud-msg $out/bin/mmsg
+  '' + lib.optionalString (naitre-hdr != null) ''
+    ln -s ${lib.getExe naitre-hdr} $out/bin/naitre-hdr
   '';
 
   passthru = {

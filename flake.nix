@@ -6,6 +6,8 @@
       url = "github:wlrfx/scenefx";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # only for naitre-hdr, which needs wlroots 0.20
+    nixpkgs-hdr.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   };
 
   outputs = {
@@ -29,8 +31,13 @@
         ...
       }: let
         inherit (pkgs) callPackage ;
+        system = pkgs.stdenv.hostPlatform.system;
+        naitre-hdr = inputs.nixpkgs-hdr.legacyPackages.${system}.callPackage ./nix/naitre-hdr.nix {
+          inherit (pkgs) tesseract grim wl-clipboard;
+        };
         naitre = callPackage ./nix {
-          inherit (inputs.scenefx.packages.${pkgs.stdenv.hostPlatform.system}) scenefx;
+          inherit naitre-hdr;
+          inherit (inputs.scenefx.packages.${system}) scenefx;
         };
         shellOverride = old: {
           nativeBuildInputs = old.nativeBuildInputs ++ [];
@@ -42,9 +49,11 @@
           inherit (config.packages) naitre;
         };
         packages = {
-          inherit naitre;
+          inherit naitre naitre-hdr;
         };
-        devShells.default = naitre.overrideAttrs shellOverride;
+        # without naitre-hdr, which would be rebuilt for each change
+        devShells.default = (naitre.override {naitre-hdr = null;}).overrideAttrs shellOverride;
+        devShells.hdr = naitre-hdr.overrideAttrs shellOverride;
         formatter = pkgs.alejandra;
       };
       systems = [

@@ -235,6 +235,12 @@ static void cell_run_node(Cell *cell, CellNode *n) {
 			n->value = strdup(text);
 		break;
 	case CELL_FILTER:
+#ifdef NAITRE_HDR
+		if (cell->client) {
+			cell_fail(cell, "windows cannot be filtered while HDR is on");
+			break;
+		}
+#endif
 		if (cell_filter_toggle(cell, n->text))
 			n->value = strdup("");
 		else

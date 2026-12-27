@@ -187,6 +187,9 @@ Windows open and close with `slide`, `zoom`, `fade` or `none`. Durations are in 
 !:=snap.distance=30=:!
 !:=drag.to.tile=on=:!
 
+HDR on monitors that support it, but no blur, shadows and rounded corners. Needs a new login.
+!:=system.hdr=off=:!
+
 !:< layouts:workspaces
   ;; scroller, tile, grid, monocle, deck, center_tile, right_tile, tgmix, infinite,
   ;; vertical_scroller, vertical_tile, vertical_grid, vertical_deck
@@ -203,7 +206,7 @@ Windows open and close with `slide`, `zoom`, `fade` or `none`. Durations are in 
 !:< programs:keys
   Alt + Shift + Return -> run $terminal
   Alt + d              -> run $browser
-  Alt + f              -> run vicinae open
+  Alt + f              -> run durios open
   Alt + a              -> run hyprshot -m region --clipboard-only --freeze
   Alt + Shift + e      -> run emacs-wayland
   Super + e            -> run thunar

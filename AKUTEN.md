@@ -778,6 +778,7 @@ For `tile`, `right_tile`, `center_tile`, `deck` and their vertical versions: the
 | Option | Default | Values | What it does |
 |---|---|---|---|
 | `system.adaptive.sync` | `off` | `on` `off` | Variable refresh rate (VRR, FreeSync, G-Sync) |
+| `system.hdr` | `off` | `on` `off` | HDR on monitors that support it, without blur, shadows and rounded corners. Needs a restart, see [README.md](README.md#hdr) |
 | `system.tearing` | `off` | `off` `on` `fullscreen` | Less delay in games, but visible tearing. `on` is for windows that ask for it, `fullscreen` for all fullscreen windows |
 | `system.explicit.sync` | `off` | `on` `off` | Explicit sync (`linux-drm-syncobj`). Needs a restart |
 | `system.xwayland.persist` | `on` | `on` `off` | Keep XWayland running without X11 windows. Needs a restart |
@@ -1015,6 +1016,7 @@ You do not have to convert everything at once: `include` your old file and move 
 | `snap_distance` | `snap.distance` |
 | `drag_tile_to_tile` | `drag.to.tile` |
 | `adaptive_sync` | `system.adaptive.sync` |
+| `hdr` | `system.hdr` |
 | `syncobj_enable` | `system.explicit.sync` |
 | `allow_tearing` | `system.tearing` |
 | `xwayland_persistence` | `system.xwayland.persist` |
@@ -1203,6 +1205,6 @@ Error: /home/you/.config/naitre/config.AKUTEN:12: unknown action "clos"
 | A whole block is missing | Does it end with `>:!` on a line of its own? Does a later block have the same name? |
 | A text is read as an option | Put `!:=` in `` `backticks` `` when you only want to write about it |
 | The keys of the exit script are missing | `include` the files that the `scripts.*` options of Home Manager create |
-| A change needs a new login | The background color, XWayland and explicit sync are only read at the start |
+| A change needs a new login | The background color, XWayland, explicit sync and HDR are only read at the start |
 
 There is no way to lock yourself out: if `config.AKUTEN` cannot be read, NaitreHUD uses `config.conf`, and `Ctrl + Alt + F2` always leads to a text console.

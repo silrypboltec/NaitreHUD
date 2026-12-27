@@ -174,6 +174,7 @@ static const AkutenName akuten_options[] = {
 	{"drag.to.tile", "drag_tile_to_tile", "b"},
 
 	{"system.adaptive.sync", "adaptive_sync", "b"},
+	{"system.hdr", "hdr", "b"},
 	{"system.explicit.sync", "syncobj_enable", "b"},
 	{"system.tearing", "allow_tearing", "off=0|on=1|fullscreen=2"},
 	{"system.xwayland.persist", "xwayland_persistence", "b"},

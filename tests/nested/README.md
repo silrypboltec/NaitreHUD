@@ -5,6 +5,7 @@ Runs a sanitizer build of naitre inside a headless `sway`, types and clicks in i
 ```sh
 tests/nested/run.sh                 # all scenarios
 tests/nested/run.sh recover links   # only these
+HDR=1 tests/nested/run.sh           # with naitre-hdr, needs Vulkan
 ```
 
 A scenario fails if naitre crashes, a sanitizer reports something, or a `check` does not match. **Drawing mistakes are not detected**: look at the screenshots too. Builds, logs and screenshots go to `~/.cache/naitre-nested/`, with one sheet per scenario in `<scenario>.png` and the single pictures next to it.

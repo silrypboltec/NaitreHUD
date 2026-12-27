@@ -61,6 +61,7 @@ static void cell_filter_image(cairo_surface_t *img, enum CellFilter filter) {
 	cairo_surface_mark_dirty(img);
 }
 
+#ifndef NAITRE_HDR /* the GPU part needs GLES2, naitre-hdr uses Vulkan */
 static GLuint cell_filter_compile(GLenum type, const char *prefix,
 								  const char *src) {
 	GLuint shader = glCreateShader(type);
@@ -164,6 +165,7 @@ static bool cell_filter_render(struct wlr_surface *s, struct wlr_texture *tex,
 	}
 	return wlr_render_pass_submit(pass) && prog;
 }
+#endif
 
 static void cell_filtered_free(CellFiltered *f) {
 	wl_list_remove(&f->link);
@@ -179,6 +181,7 @@ static void cell_filtered_gone(struct wl_listener *l, void *data) {
 	cell_filtered_free(f);
 }
 
+#ifndef NAITRE_HDR
 /* The output's buffers show which memory layouts can be rendered to. */
 static struct wlr_swapchain *cell_filter_swapchain(Monitor *m, int32_t w,
 												   int32_t h) {
@@ -232,11 +235,15 @@ static void cell_filter_node(struct wlr_scene_buffer *node, int32_t sx,
 	f->shown = buf;
 }
 
+#endif
+
 /* Runs before every frame, so new contents never show unfiltered. */
 static void cell_filter_update(Cell *cell) {
+#ifndef NAITRE_HDR
 	if (cell->client && cell->filter != CELL_FILTER_NONE)
 		wlr_scene_node_for_each_buffer(&cell->client->scene_surface->node,
 									   cell_filter_node, cell);
+#endif
 }
 
 /* Shows the original buffers again. */

@@ -33,17 +33,19 @@ libm = cc.find_library('m')
 xcb = dependency('xcb', required : get_option('xwayland'))
 xlibs = dependency('xcb-icccm', required : get_option('xwayland'))
 wayland_server_dep = dependency('wayland-server',version: '>=1.23.1')
-wlroots_dep = dependency('wlroots-0.19',version: '>=0.19.0')
+# builds naitre-hdr instead, which naitre starts if the config has hdr=1
+hdr = get_option('hdr')
+wlroots_dep = hdr ? dependency('wlroots-0.20') : dependency('wlroots-0.19',version: '>=0.19.0')
 xkbcommon_dep = dependency('xkbcommon')
 pixman_dep = dependency('pixman-1')
 libinput_dep = dependency('libinput',version: '>=1.27.1')
 libwayland_client_dep = dependency('wayland-client')
 pcre2_dep = dependency('libpcre2-8')
-glesv2_dep = dependency('glesv2')
+glesv2_dep = dependency('glesv2', required : not hdr)
 pangocairo_dep = dependency('pangocairo')
 vterm_dep = dependency('vterm')
 libdrm_dep = dependency('libdrm').partial_dependency(includes : true, compile_args : true)
-libscenefx_dep = dependency('scenefx-0.4',version: '>=0.4.1')
+libscenefx_dep = hdr ? [] : dependency('scenefx-0.4',version: '>=0.4.1')
 
 
 # 获取版本信息
@@ -82,6 +84,11 @@ c_args = [
   '-DGRIM="@0@"'.format(get_option('grim')),
   '-DWL_COPY="@0@"'.format(get_option('wl-copy')),
 ]
+if hdr
+  c_args += '-DNAITRE_HDR'
+else
+  c_args += '-DNAITRE_HDR_PROGRAM="@0@"'.format(get_option('naitre-hdr'))
+endif
 
 # 仅在 debug 选项启用时添加调试参数
 if get_option('asan')
@@ -120,7 +127,7 @@ naitre_deps = [
   libdrm_dep,
 ]
 
-executable('naitre',
+executable(hdr ? 'naitre-hdr' : 'naitre',
   'src/naitre.c',
   'src/common/util.c',
   'src/ext-protocol/wlr_ext_workspace_v1.c',
@@ -130,6 +137,11 @@ executable('naitre',
   c_args : c_args,
   link_args : link_args,
 )
+
+# everything below is part of the normal build
+if hdr
+  subdir_done()
+endif
 
 test('cell-eval', executable('cell-eval-test', 'tests/cell-eval.c', dependencies : [libm]))
 # compiles the whole compositor once more, so only for "meson test"

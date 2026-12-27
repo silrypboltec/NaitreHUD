@@ -1,8 +1,10 @@
 /* Cell state. A cell is a window or a text block standing on its own; both
  * have a number and a command prompt, styled after Arcan's Pipeworld. */
 #include "eval.h"
+#ifndef NAITRE_HDR
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+#endif
 #include <drm_fourcc.h>
 #include <fcntl.h>
 #include <pango/pangocairo.h>

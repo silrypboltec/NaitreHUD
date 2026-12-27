@@ -7,11 +7,13 @@
 #include <libinput.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
+#ifndef NAITRE_HDR
 #include <scenefx/render/fx_renderer/fx_renderer.h>
 #include <scenefx/types/fx/blur_data.h>
 #include <scenefx/types/fx/clipped_region.h>
 #include <scenefx/types/fx/corner_location.h>
 #include <scenefx/types/wlr_scene.h>
+#endif
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -94,6 +96,12 @@
 #include <xcb/xcb_icccm.h>
 #endif
 #include "common/util.h"
+#ifdef NAITRE_HDR
+#include "hdr/effects.h"
+#include <drm_fourcc.h>
+#include <wlr/types/wlr_color_management_v1.h>
+#include <wlr/types/wlr_color_representation_v1.h>
+#endif
 
 /* macros */
 #define MAX(A, B) ((A) > (B) ? (A) : (B))
@@ -313,7 +321,11 @@ struct Client {
 		drag_begin_geom; /* layout-relative, includes border */
 	Monitor *mon;
 	struct wlr_scene_tree *scene;
+#ifdef NAITRE_HDR
+	struct wlr_scene_tree *border; /* see hdr/effects.h */
+#else
 	struct wlr_scene_rect *border; /* top, bottom, left, right */
+#endif
 	struct wlr_scene_shadow *shadow;
 	struct wlr_scene_tree *scene_surface;
 	struct wl_list link;
@@ -1008,6 +1020,7 @@ static struct wlr_xwayland *xwayland;
 #include "layout/infinite.h"
 #include "ext-protocol/capture-shield.h"
 #include "cell/prompt.h"
+#include "hdr/hdr.h"
 
 void client_change_mon(Client *c, Monitor *m) {
 	setmon(c, m, c->tags, true);
@@ -1221,7 +1234,12 @@ void gpureset(struct wl_listener *listener, void *data) {
 
 	wlr_log(WLR_DEBUG, "gpu reset");
 
-	if (!(drw = fx_renderer_create(backend)))
+#ifdef NAITRE_HDR
+	drw = hdr_renderer_create(backend);
+#else
+	drw = fx_renderer_create(backend);
+#endif
+	if (!drw)
 		die("couldn't recreate renderer");
 
 	if (!(alloc = wlr_allocator_autocreate(backend, drw)))
@@ -2974,6 +2992,9 @@ void createmon(struct wl_listener *listener, void *data) {
 		wlr_output_layout_add_auto(output_layout, wlr_output);
 	else
 		wlr_output_layout_add(output_layout, wlr_output, m->m.x, m->m.y);
+#ifdef NAITRE_HDR
+	hdr_enable_output(m);
+#endif
 
 	if (blur) {
 		m->blur = wlr_scene_optimized_blur_create(&scene->tree, 0, 0);
@@ -4025,8 +4046,13 @@ mapnotify(struct wl_listener *listener, void *data) {
 	}
 
 	// extra node
+#ifdef NAITRE_HDR
+	c->border =
+		hdr_border_create(c->scene, c->isurgent ? urgentcolor : bordercolor);
+#else
 	c->border = wlr_scene_rect_create(c->scene, 0, 0,
 									  c->isurgent ? urgentcolor : bordercolor);
+#endif
 	wlr_scene_node_lower_to_bottom(&c->border->node);
 
 	/* Opaque cover drawn above the surface while a capture client is active.
@@ -5281,6 +5307,7 @@ void setup(void) {
 	//setenv("XDG_CURRENT_DESKTOP", "mango", 1);
 	setenv("XDG_CURRENT_DESKTOP", "naitre", 1);
 	parse_config();
+	hdr_start();
 	init_baked_points();
 
 	int32_t drm_fd, i, sig[] = {SIGCHLD, SIGINT, SIGTERM, SIGPIPE};
@@ -5323,7 +5350,13 @@ void setup(void) {
 	wlr_scene_node_place_below(&drag_icon->node, &layers[LyrBlock]->node);
 
 	/* Create a renderer with the default implementation */
-	if (!(drw = fx_renderer_create(backend)))
+#ifdef NAITRE_HDR
+	if (!(drw = hdr_renderer_create(backend)))
+		hdr_give_up();
+#else
+	drw = fx_renderer_create(backend);
+#endif
+	if (!drw)
 		die("couldn't create renderer");
 
 	wl_signal_add(&drw->events.lost, &gpu_reset);
@@ -5344,6 +5377,10 @@ void setup(void) {
 	if (syncobj_enable && (drm_fd = wlr_renderer_get_drm_fd(drw)) >= 0 &&
 		drw->features.timeline && backend->features.timeline)
 		wlr_linux_drm_syncobj_manager_v1_create(dpy, 1, drm_fd);
+
+#ifdef NAITRE_HDR
+	hdr_create_globals();
+#endif
 
 	/* Create a default allocator */
 	if (!(alloc = wlr_allocator_autocreate(backend, drw)))
@@ -6298,10 +6335,16 @@ void xwaylandready(struct wl_listener *listener, void *data) {
 
 	/* Set the default XWayland cursor to match the rest of dwl. */
 	if ((xcursor = wlr_xcursor_manager_get_xcursor(cursor_mgr, "default", 1)))
+#ifdef NAITRE_HDR
+		wlr_xwayland_set_cursor(
+			xwayland, wlr_xcursor_image_get_buffer(xcursor->images[0]),
+			xcursor->images[0]->hotspot_x, xcursor->images[0]->hotspot_y);
+#else
 		wlr_xwayland_set_cursor(
 			xwayland, xcursor->images[0]->buffer, xcursor->images[0]->width * 4,
 			xcursor->images[0]->width, xcursor->images[0]->height,
 			xcursor->images[0]->hotspot_x, xcursor->images[0]->hotspot_y);
+#endif
 }
 
 static void setgeometrynotify(struct wl_listener *listener, void *data) {
@@ -6337,6 +6380,7 @@ int32_t main(int32_t argc, char *argv[]) {
 	 */
 	if (!getenv("XDG_RUNTIME_DIR"))
 		die("XDG_RUNTIME_DIR must be set");
+	hdr_argv = argv;
 	setup();
 	run(startup_cmd);
 	cleanup();

@@ -10,11 +10,14 @@ ID=$T-$$
 TMP=/tmp/naitre-nested-$ID
 mkdir -m 700 "$TMP" || exit 1
 # (fish would otherwise spend a while filling this directory)
-mkdir -p "$TMP/home/.cache/fish/generated_completions"
+mkdir -p "$TMP/home/.cache/fish/generated_completions" "$OUT/fontconfig"
+ln -s "$OUT/fontconfig" "$TMP/home/.cache/fontconfig" # slow to create
 export XDG_RUNTIME_DIR=$TMP HOME=$TMP/home SHELL=/bin/sh
 unset DISPLAY WAYLAND_DISPLAY SWAYSOCK DBUS_SESSION_BUS_ADDRESS XDG_CONFIG_HOME XDG_CACHE_HOME
 unset GBM_BACKEND __GLX_VENDOR_LIBRARY_NAME LIBVA_DRIVER_NAME EGL_PLATFORM
 export __EGL_VENDOR_LIBRARY_FILENAMES=$NESTED_MESA/share/glvnd/egl_vendor.d/50_mesa.json
+VK_DRIVER_FILES=$(printf %s: "$NESTED_MESA"/share/vulkan/icd.d/*.json)
+export VK_DRIVER_FILES
 export LIBGL_DRIVERS_PATH=$NESTED_MESA/lib/dri GBM_BACKENDS_PATH=$NESTED_MESA/lib/gbm
 # on a machine with several GPUs, pick one that Mesa supports
 export WLR_RENDER_DRM_DEVICE=${NESTED_GPU:-/dev/dri/renderD128}
@@ -59,7 +62,7 @@ start() {
 	WAYLAND_DISPLAY=$parent "$OUT/input" m:0 s:1000000 & # gives sway a keyboard
 	KEYBOARD=$!
 	sleep .4
-	WAYLAND_DISPLAY=$parent WLR_BACKENDS=wayland "$OUT/build${ZOOM:+-zoom}/naitre" \
+	WAYLAND_DISPLAY=$parent WLR_BACKENDS=wayland "$OUT/build${HDR:+-hdr}${ZOOM:+-zoom}/naitre${HDR:+-hdr}" \
 		-d $config >"$OUT/$T.log" 2>&1 &
 	NAITRE=$!
 	WAYLAND_DISPLAY=$(socket_other_than "$parent") || exit 1

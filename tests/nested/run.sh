@@ -3,6 +3,7 @@
 #   tests/nested/run.sh                 all scenarios
 #   tests/nested/run.sh recover links   only these
 #   JOBS=2 tests/nested/run.sh          fewer at a time (default 6)
+#   HDR=1 tests/nested/run.sh           with naitre-hdr instead of naitre
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -21,11 +22,12 @@ mkdir -p "$NESTED_OUT"
 
 names=("$@")
 [ $# -gt 0 ] || for f in "$HERE"/scenarios/*.sh; do names+=("$(basename "$f" .sh)"); done
-zoom=
+zoom= hdr=${HDR:-}
 for n in "${names[@]}"; do
 	f=$HERE/scenarios/$n.sh
 	[ -f "$f" ] || { echo "no scenario named $n" >&2; exit 2; }
 	! grep -q '^ZOOM=' "$f" || zoom=1
+	[ "$n" != hdr ] || hdr=1
 done
 
 # There is no virtual pinch gesture, so zoom is tested with a copy of the
@@ -41,12 +43,13 @@ if [ -n "$zoom" ]; then
 fi
 
 echo "building..."
-export HERE ROOT zoom
+export HERE ROOT zoom hdr
+compile() { # <source> <build directory>
+	[ -f "$2/build.ninja" ] || eval "meson setup \"$2\" \"$1\" $mesonFlags -Db_sanitize=address,undefined -Db_lundef=false"
+	ninja -C "$2"
+}
+export -f compile
 nix develop "$ROOT" -c bash -eu -c '
-	compile() {
-		[ -f "$2/build.ninja" ] || eval "meson setup \"$2\" \"$1\" $mesonFlags -Db_sanitize=address,undefined -Db_lundef=false"
-		ninja -C "$2"
-	}
 	compile "$ROOT" "$NESTED_OUT/build"
 	[ -z "$zoom" ] || compile "$NESTED_OUT/zoom-src" "$NESTED_OUT/build-zoom"
 	cd "$NESTED_OUT"
@@ -59,6 +62,10 @@ nix develop "$ROOT" -c bash -eu -c '
 			$(pkg-config --cflags --libs wayland-client xkbcommon)
 	fi
 ' >"$NESTED_OUT/build.log" 2>&1 || { tail -30 "$NESTED_OUT/build.log"; exit 1; }
+[ -z "$hdr" ] || nix develop "$ROOT#hdr" -c bash -eu -c '
+	compile "$ROOT" "$NESTED_OUT/build-hdr"
+	[ -z "$zoom" ] || compile "$NESTED_OUT/zoom-src" "$NESTED_OUT/build-hdr-zoom"
+' >"$NESTED_OUT/build-hdr.log" 2>&1 || { tail -30 "$NESTED_OUT/build-hdr.log"; exit 1; }
 
 one() {
 	if timeout 90 bash "$HERE/scenarios/$1.sh" >"$NESTED_OUT/$1.out" 2>&1; then

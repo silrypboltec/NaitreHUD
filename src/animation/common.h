@@ -201,6 +201,7 @@ static bool scene_node_snapshot(struct wlr_scene_node *node, int32_t lx,
 		}
 		break;
 	}
+#ifndef NAITRE_HDR
 	case WLR_SCENE_NODE_SHADOW: {
 		struct wlr_scene_shadow *scene_shadow =
 			wlr_scene_shadow_from_node(node);
@@ -225,6 +226,7 @@ static bool scene_node_snapshot(struct wlr_scene_node *node, int32_t lx,
 	}
 	case WLR_SCENE_NODE_OPTIMIZED_BLUR:
 		return true;
+#endif
 	}
 
 	if (snapshot_node != NULL) {

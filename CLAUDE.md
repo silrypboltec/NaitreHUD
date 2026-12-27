@@ -1,6 +1,6 @@
 # NaitreHUD
 
-Wayland compositor in C: a fork of MangoWC (itself based on dwl), on wlroots 0.19 and scenefx 0.4. What this fork adds: vertical stacking in the scroller layout, the infinite canvas layout, capture shielding, cell prompts (after Arcan's Pipeworld), and a second configuration format, `config.AKUTEN`. User-facing behaviour is described in `README.md` under "New Features"; read the matching section before changing a feature.
+Wayland compositor in C: a fork of MangoWC (itself based on dwl), on wlroots 0.19 and scenefx 0.4 (`naitre-hdr`: wlroots 0.20 without scenefx). What this fork adds: vertical stacking in the scroller layout, the infinite canvas layout, capture shielding, cell prompts (after Arcan's Pipeworld), and a second configuration format, `config.AKUTEN`. User-facing behaviour is described in `README.md` under "New Features"; read the matching section before changing a feature.
 
 ## Build and test
 
@@ -13,7 +13,7 @@ nix develop -c sh -c 'meson setup /tmp/naitre-build . $mesonFlags -Db_sanitize=a
 - `meson test` runs `tests/cell-eval.c` (the command parser) and `tests/akuten.c` (`config.AKUTEN` against `config.conf`). Everything else is covered by `tests/nested/run.sh`, see "Testing a change".
 - Faster while working on the parsers, once `tests/nested/run.sh` has created its build directory: `nix develop -c sh -c 'ninja -C ~/.cache/naitre-nested/build akuten-test && meson test --no-rebuild -C ~/.cache/naitre-nested/build'`. `nix build` does not run the tests.
 - Do not use `scripts/build.sh`: it deletes `build/`. Do not run `clang-format`: there is no `.clang-format`, so it would restyle every file.
-- A new library goes into both `meson.build` and `nix/default.nix`.
+- A new library goes into `meson.build`, `nix/default.nix` and `nix/naitre-hdr.nix`.
 
 ## Structure
 
@@ -33,6 +33,7 @@ nix develop -c sh -c 'meson setup /tmp/naitre-build . $mesonFlags -Db_sanitize=a
 | `src/dispatch/` | Actions that can be bound to keys |
 | `src/ext-protocol/` | Protocols, JSON IPC socket, `capture-shield.h` |
 | `src/cell/` | Cell prompts, see below |
+| `src/hdr/` | The HDR build, see "HDR" |
 | `hud-msg/` | IPC command line client, also installed as `mmsg` |
 | `nix/` | Package, NixOS module, Home Manager module (`hm-modules.nix`) |
 | `tests/` | Unit tests, and `nested/` for everything on screen |
@@ -56,7 +57,7 @@ Declare it in `bind_declare.h`, define it in `bind_define.h` (or its feature's f
 - `monitorrule` takes 11 values by position, not `name:value` pairs as the other rules do.
 - Every key binding that matches runs, not only the first. Two lines with the same key are allowed.
 - `setoption` appends `,0,0,0` to the value, so a parser of text values has to stop at the first comma, as `parse_accel_profile` does.
-- `rootcolor`, `xwayland_persistence` and `syncobj_enable` only apply at the start. Do not test reloading with them.
+- `rootcolor`, `xwayland_persistence`, `syncobj_enable` and `hdr` only apply at the start. Do not test reloading with them.
 - `devicerule` (`accel_profile`, `accel_speed`) is applied in `configure_pointer`. The name is a regular expression, and the last matching rule wins.
 
 ### `config.AKUTEN`
@@ -109,6 +110,13 @@ It does not check descriptions, defaults of animation types, or the tables for l
 - **Swallowing.** `c->swallowedby = p`: p comes back when c closes. `p->swallowing = c`: p is hidden by c. A hidden window is mapped but in neither `clients` nor `fstack`, so loops over those miss it, and its list links must not be removed twice.
 - **X11 windows** report their geometry in screen coordinates; code that takes pixels from the surface has to zero the offset.
 - `client_is_unmanaged(c)` windows (menus, tooltips) have no border, bar or prompt.
+
+### HDR (`src/hdr/`)
+- The same source is built twice. `naitre` never has HDR code. With `hdr=1` it replaces itself with `naitre-hdr` (`hdr_start`), which returns to `naitre` if there is no Vulkan (`hdr_give_up`).
+- `naitre-hdr` is built with `-Dhdr=true`, which defines `NAITRE_HDR`, from the flake input `nixpkgs-hdr`. Never update `nixpkgs` for it: `nix flake update nixpkgs-hdr`.
+- `effects.h` replaces the scenefx functions. New scenefx calls need a counterpart there, and `c->border` is a tree of four rects in this build.
+- After changing shared code, build both: `nix build .#naitre-hdr --no-link`. Dev shell: `nix develop .#hdr`.
+- wlroots only calculates the colors of an output if the image description is part of the state given to `wlr_scene_output_build_state`, see `hdr_commit`.
 
 ### Infinite layout
 - All windows are floating and `c->geom` is in canvas coordinates. `infinite_apply_view` maps to the screen as the last step: `screen = canvas * zoom + camera offset`. The camera is kept per tag (`pertag->inf_cam`).
@@ -164,6 +172,7 @@ Bugs here show up on screen or as memory errors. `tests/nested/run.sh [scenario.
 
 - It only notices crashes, sanitizer reports and explicit checks. Look at the screenshots in `~/.cache/naitre-nested/` for drawing mistakes.
 - Add or extend a scenario with each new feature.
+- `HDR=1 tests/nested/run.sh` runs them with `naitre-hdr`.
 - `AKUTEN=1` before sourcing `lib.sh` makes the lines given to `start` those of a `config.AKUTEN`, see `scenarios/akuten.sh`.
 - There are no libinput devices in there. `scenarios/device-rule.sh` only covers parsing and reloading; the effect on a mouse has to be tried by hand.
 
@@ -176,6 +185,7 @@ Cases that have broken before: `cell_swallows_window` 0 and 1; tile, scroller an
 - Previews of replaced windows are hidden while prompts are off.
 - Splash screens and dialogs do not take over the cell they were launched from.
 - Menus of X11 windows are neither scaled nor moved by `zoom` or the infinite zoom.
+- HDR was never seen on a real HDR monitor, only that the colors sent to one are right.
 - Per-device pointer settings were only checked with a stand-in for libinput.
 - Not tested: cells with several monitors, `launch`/`recover` on minimized windows, `launch` with Brave, Discord or kitty. At zoom 0.5 some window corners looked square; whether cells cause that is unknown.
 

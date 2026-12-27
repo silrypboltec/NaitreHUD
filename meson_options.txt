@@ -3,3 +3,6 @@ option('asan', type : 'boolean', value : false)
 option('tesseract', type : 'string', value : 'tesseract', description : 'OCR program run by the cell prompt command "read"')
 option('grim', type : 'string', value : 'grim', description : 'Screenshot program run by the cell prompt command "capture"')
 option('wl-copy', type : 'string', value : 'wl-copy', description : 'Clipboard program run by the cell prompt command "capture"')
+
+option('hdr', type : 'boolean', value : false, description : 'Build only naitre-hdr: wlroots 0.20 with Vulkan, without scenefx')
+option('naitre-hdr', type : 'string', value : 'naitre-hdr', description : 'Program that naitre starts for the config option hdr=1')
