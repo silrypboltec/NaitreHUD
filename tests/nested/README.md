@@ -24,7 +24,7 @@ Add `scenarios/<name>.sh`:
 # What it covers.
 LAYOUT=infinite                       # optional, default tile
 . "$(dirname "$0")/../lib.sh"
-start cell_swallows_window=1          # config lines added to base.conf
+start "!:=prompt.titlebar=on=:!"      # config lines added to base.AKUTEN
 term "seq 100; sleep 100"             # a terminal window
 input a:t s:300                       # Alt+t, wait 300 ms; see input.c
 cmd 'calc(1+2)'; shot result          # run a cell command, screenshot
@@ -33,6 +33,7 @@ check "copied" "$(wl-paste -n)" 3     # what, got, wanted
 finish
 ```
 
+- `"$(block keys "Alt + r -> reload")"` as an argument of `start` adds a block.
 - `ZOOM=1` uses a build whose infinite layout starts at 0.5x, because pinch gestures cannot be simulated.
 - The screen is 1280x720. Click positions depend on the layout and the `monospace` font, so check them on a screenshot first.
 - For bugs that depend on timing, run the scenario several times.

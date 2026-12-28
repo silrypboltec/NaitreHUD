@@ -5,47 +5,22 @@ self: {
   ...
 }: let
   cfg = config.wayland.windowManager.naitre;
-  variables = lib.concatStringsSep " " cfg.systemd.variables;
-  extraCommands = lib.concatStringsSep " && " cfg.systemd.extraCommands;
-  systemdActivation = ''${pkgs.dbus}/bin/dbus-update-activation-environment --systemd ${variables}; ${extraCommands}'';
-  autostart_sh = pkgs.writeShellScript "autostart.sh" ''
-    ${lib.optionalString cfg.systemd.enable systemdActivation}
-    ${cfg.autostart_sh}
+  # Hands the environment to systemd and D-Bus, then starts naitre-session.target.
+  # To see its output: journalctl --user -t naitre-session
+  sessionBootstrap = pkgs.writeShellScript "naitre-session-bootstrap" ''
+    exec > >(${pkgs.systemd}/bin/systemd-cat -t naitre-session) 2>&1
+    set -x
+    ${pkgs.dbus}/bin/dbus-update-activation-environment --systemd ${lib.concatStringsSep " " cfg.systemd.variables}
+    ${lib.concatStringsSep "\n" cfg.systemd.extraCommands}
   '';
-  exit_script_wofi = pkgs.writeShellScript "naitre-exit.sh" ''
-    #!/usr/bin/env sh
+  startup = lib.optional cfg.systemd.enable "${sessionBootstrap}" ++ cfg.startup;
+  block = kind: commands:
+    lib.optionalString (commands != []) ''
 
-    pid=$(pidof naitre)
-    choice=$(printf "Yes\nNo" | wofi --dmenu \
-      --prompt "Exit NaitreHUD?" \
-      --width 300 \
-      --height 150)
-
-    if [ "$choice" = "Yes" ] && [ -n "$pid" ]; then
-        kill "$pid"
-    fi
-  '';
-  exit_script_vicinae = pkgs.writeShellScript "naitre-exit.sh" ''
-    #!/usr/bin/env sh
-
-    pid=$(pidof naitre)
-    choice=$(printf 'Yes\nNo' | vicinae dmenu --placeholder "Exit NaitreHUD?")
-
-    if [ "$choice" = "Yes" ] && [ -n "$pid" ]; then
-        kill "$pid"
-    fi
-  '';
-  exit_script = if cfg.scripts.exit.launcher == "wofi" then exit_script_wofi else exit_script_vicinae;
-  vicinae_dmenu_run_script = pkgs.writeShellScript "vicinae-dmenu-run.sh" ''
-    #!/usr/bin/env bash
-
-    compgen -c | sort -u | vicinae dmenu --placeholder "Run" | sh
-  '';
-  pavucontrol_script = pkgs.writeShellScript "pavucontrol.sh" ''
-    #!/usr/bin/env bash
-
-    GSK_RENDERER=gl pavucontrol
-  '';
+      !:< home_manager_${kind}:${kind}
+      ${lib.concatMapStringsSep "\n" (command: "  ${command}") commands}
+      >:!
+    '';
 in {
   options = {
     wayland.windowManager.naitre = with lib; {
@@ -73,24 +48,33 @@ in {
             Whether to enable {file}`naitre-session.target` on
             naitre startup. This links to
             {file}`graphical-session.target`.
-            Some important environment variables will be imported to systemd
-            and dbus user environment before reaching the target, including
-            * {env}`DISPLAY`
-            * {env}`WAYLAND_DISPLAY`
-            * {env}`XDG_CURRENT_DESKTOP`
-            * {env}`XDG_SESSION_TYPE`
-            * {env}`NIXOS_OZONE_WL`
-            You can extend this list using the `systemd.variables` option.
+            The environment variables of `systemd.variables` are imported to
+            the systemd and dbus user environment before reaching the target.
+            This happens at every start of NaitreHUD, with nothing to set up.
           '';
         };
         variables = mkOption {
           type = types.listOf types.str;
           default = [
-            "DISPLAY"
+            "PATH"
             "WAYLAND_DISPLAY"
+            "DISPLAY"
             "XDG_CURRENT_DESKTOP"
             "XDG_SESSION_TYPE"
+            "XDG_SESSION_DESKTOP"
+            "MANGO_INSTANCE_SIGNATURE"
+            "NAITRE_INSTANCE_SIGNATURE"
+            "QT_QPA_PLATFORM"
+            "QT_QPA_PLATFORMTHEME"
+            "QT_WAYLAND_DISABLE_WINDOWDECORATION"
+            "GDK_BACKEND"
+            "MOZ_ENABLE_WAYLAND"
             "NIXOS_OZONE_WL"
+            "ELECTRON_OZONE_PLATFORM_HINT"
+            "OZONE_PLATFORM"
+            "SDL_VIDEODRIVER"
+            "_JAVA_AWT_WM_NONREPARENTING"
+            "WINDOW_MANAGER"
             "XCURSOR_THEME"
             "XCURSOR_SIZE"
           ];
@@ -114,171 +98,55 @@ in {
           {manpage}`systemd-xdg-autostart-generator(8)`
         '';
       };
+      startup = mkOption {
+        type = types.listOf types.singleLineStr;
+        default = [];
+        example = ["waybar" "wl-paste --watch cliphist store"];
+        description = ''
+          Shell commands to run once, when NaitreHUD starts. They also work if
+          you write {file}`~/.config/naitre/config.AKUTEN` yourself.
+        '';
+      };
+      reload = mkOption {
+        type = types.listOf types.singleLineStr;
+        default = [];
+        example = ["pkill -SIGUSR2 waybar"];
+        description = ''
+          Shell commands to run when NaitreHUD starts, and again whenever its
+          configuration is reloaded.
+        '';
+      };
       settings = mkOption {
-        description = "naitre config content";
+        description = ''
+          Content of {file}`~/.config/naitre/config.AKUTEN`. Leave it empty to
+          manage that file yourself.
+        '';
         type = types.lines;
         default = "";
         example = ''
-          # menu and terminal
-          bind=Alt,space,spawn,rofi -show drun
-          bind=Alt,Return,spawn,foot
+          !:=border.width=2=:!
+
+          !:< programs:keys
+            Alt + Return -> run kitty
+            Alt + 1..9   -> workspace 1..9
+          >:!
         '';
-      };
-      modularize = {
-        enable = mkOption {
-          description = "Enable modularized Config";
-          type = types.bool;
-          default = false;
-          example = true;
-        };
-        config = mkOption {
-          description = "Modularize Config.conf";
-          type = types.lines;
-          default = ''
-            #--------#
-            # Source #
-            #--------#
-            # Generated Configs
-            ${lib.optionalString cfg.scripts.pavucontrol.enable "source=~/.config/naitre/pavucontrol.conf"}
-            ${lib.optionalString cfg.scripts.vicinaeDmenuRun.enable "source=~/.config/naitre/vicinae-dmenu-run.conf"}
-            ${lib.optionalString cfg.scripts.exit.enable "source=~/.config/naitre/exit.conf"}
-            # User Config
-            source=~/.config/naitre/main.conf
-          '';
-          example = ''
-            #--------#
-            # Source #
-            #--------#
-            # User Config
-            source=~/.config/naitre/main.conf
-          '';
-        };
-        additional = mkOption {
-          description = "Additional Lines for the Config.conf";
-          type = types.lines;
-          default = "";
-          example = ''
-            #------------#
-            # Additional #
-            #------------#
-            # Exec
-            exec-once=wl-paste --watch cliphist store
-
-            # Env
-            env=WINDOW_MANAGER,naitre
-
-            # Input
-            xkb_rules_layout=us(altgr-intl)
-          '';
-        };
-      };
-      akuma = {
-        enable = mkOption {
-          description = ''
-            Read {file}`~/.config/naitre/config.AKUTEN` instead of
-            {file}`~/.config/naitre/config.conf`. Experimental.
-          '';
-          type = types.bool;
-          default = false;
-          example = true;
-        };
-        settings = mkOption {
-          description = ''
-            Content of {file}`~/.config/naitre/config.AKUTEN`. Leave it empty
-            to manage that file yourself.
-          '';
-          type = types.lines;
-          default = "";
-          example = ''
-            !:=border.width=2=:!
-
-            !:< programs:keys
-              Alt + Return -> run kitty
-              Alt + 1..9   -> workspace 1..9
-            >:!
-          '';
-        };
-      };
-      autostart_sh = mkOption {
-        description = "WARNING: This is a shell script, but no need to add a shebang.";
-        type = types.lines;
-        default = "";
-        example = ''
-          waybar &
-        '';
-      };
-      scripts = {
-        exit = {
-          enable = mkOption {
-            description = "Create Exit Script";
-            type = types.bool;
-            default = true;
-            example = true;
-          };
-          launcher = mkOption {
-            description = "Pick the default launcher for the Exit Script";
-            type = types.enum [ "vicinae" "wofi" ];
-            default = "vicinae";
-          };
-          keybind = mkOption {
-            type = types.str;
-            default = "Alt+Shift,x";
-            example = "SUPER,x";
-            description = "Keybind for the Exit Config Action";
-          };
-        };
-        pavucontrol = {
-          enable = mkOption {
-            description = "Pavucontrol Launch Script";
-            type = types.bool;
-            default = false;
-            example = true;
-          };
-          keybind = mkOption {
-            type = types.str;
-            default = "SUPER,a";
-            example = "Alt,u";
-            description = "Keybind for the Pavucontrol Config Action";
-          };
-        };
-        vicinaeDmenuRun = {
-          enable = mkOption {
-            description = "Vicinae dmenu_run-like Script";
-            type = types.bool;
-            default = false;
-            example = true;
-          };
-          keybind = mkOption {
-            type = types.str;
-            default = "SUPER,f";
-            example = "Alt,g";
-            description = "Keybind for the Vicinae Dmenu Run Config Action";
-          };
-        };
       };
     };
   };
 
   config = lib.mkIf cfg.enable {
-    home.packages = [
-      cfg.package
-    ]
-    ++ cfg.extraPackages
-    ++ lib.optional (cfg.scripts.exit.enable && cfg.scripts.exit.launcher == "wofi") pkgs.wofi;
+    home.packages = [cfg.package] ++ cfg.extraPackages;
     xdg.configFile = {
-      "naitre/${if cfg.modularize.enable then "main.conf" else "config.conf"}" = lib.mkIf (cfg.settings != "") {
+      # read before config.AKUTEN
+      "naitre/home-manager.AKUTEN" = lib.mkIf (startup != [] || cfg.reload != []) {
+        text = ''
+          ;; AKUTEN 1
+          Generated by Home Manager from wayland.windowManager.naitre.
+        '' + block "startup" startup + block "reload" cfg.reload;
+      };
+      "naitre/config.AKUTEN" = lib.mkIf (cfg.settings != "") {
         text = cfg.settings;
-      };
-      # naitre looks for this file to choose the format
-      "naitre/akuma.enable" = lib.mkIf cfg.akuma.enable {
-        text = "";
-      };
-      "naitre/config.AKUTEN" = lib.mkIf (cfg.akuma.enable && cfg.akuma.settings != "") {
-        text = cfg.akuma.settings;
-      };
-      "naitre/autostart.sh" = lib.mkIf (cfg.autostart_sh != "") {
-        source = autostart_sh;
-        executable = true;
       };
     };
     systemd.user.targets.naitre-session = lib.mkIf cfg.systemd.enable {
@@ -295,48 +163,5 @@ in {
         Before = lib.optional cfg.systemd.xdgAutostart "xdg-desktop-autostart.target";
       };
     };
-    home.file = lib.mkMerge [
-      (lib.mkIf cfg.modularize.enable {
-        ".config/naitre/config.conf" = {
-          text = cfg.modularize.config + lib.optionalString (cfg.modularize.additional != "") "\n${cfg.modularize.additional}";
-        };
-      })
-      (lib.mkIf cfg.scripts.exit.enable {
-        ".scripts/naitre-exit.sh" = {
-          source = exit_script;
-          executable = true;
-        };
-        ".config/naitre/exit.conf" = {
-          text = ''
-            # Include via: 'source=~/.config/naitre/exit.conf' in '~/.config/naitre/config.conf'.
-            binds=${cfg.scripts.exit.keybind},spawn,~/.scripts/naitre-exit.sh
-          '';
-        };
-      })
-      (lib.mkIf cfg.scripts.pavucontrol.enable {
-        ".scripts/pavucontrol.sh" = {
-          source = pavucontrol_script;
-          executable = true;
-        };
-        ".config/naitre/pavucontrol.conf" = {
-          text = ''
-            # Include via: 'source=~/.config/naitre/pavucontrol.conf' in '~/.config/naitre/config.conf'.
-            binds=${cfg.scripts.pavucontrol.keybind},spawn,~/.scripts/pavucontrol.sh
-          '';
-        };
-      })
-      (lib.mkIf cfg.scripts.vicinaeDmenuRun.enable {
-        ".scripts/vicinae-dmenu-run.sh" = {
-          source = vicinae_dmenu_run_script;
-          executable = true;
-        };
-        ".config/naitre/vicinae-dmenu-run.conf" = {
-          text = ''
-            # Include via: 'source=~/.config/naitre/vicinae-dmenu-run.conf' in '~/.config/naitre/config.conf'.
-            binds=${cfg.scripts.vicinaeDmenuRun.keybind},spawn,~/.scripts/vicinae-dmenu-run.sh
-          '';
-        };
-      })
-    ];
   };
 }

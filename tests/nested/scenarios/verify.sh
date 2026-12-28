@@ -1,11 +1,10 @@
 # hud-msg verify and hud-msg get all-layers.
-AKUTEN=1
 . "$(dirname "$0")/../lib.sh"
 F=$HOME/.config/naitre/config.AKUTEN
-printf '%s\n' "# a comment" "" "  # another" "borderpx=2" "cursor_theme=" \
-	"windowrule=isfloating:1,app_id:x" "bogus" "nonsense=1" \
-	"source=$TMP/missing.conf" >"$TMP/old.conf"
-start "!:.include=$TMP/old.conf.:!" "!:=border.with=2=:!" \
+printf '%s\n' "# a note" "" "!:=border.width=2=:!" "!:=cursor.theme==:!" \
+	"!:< old:windows" "  app_id=x -> float" "  bogus" ">:!" "!:=nonsense=1" \
+	"!:.include=$TMP/missing.AKUTEN, $TMP/old.conf.:!" >"$TMP/more.AKUTEN"
+start "!:.include=$TMP/more.AKUTEN.:!" "!:=border.with=2=:!" \
 	"!:< k:keys" "  Alt + r -> reload" "  Alt + l -> layout grid" \
 	"  Alt + v -> virtual monitor new" \
 	"  Alt + 1..9 -> workspace 1..9" "  Super +" "  x -> set border.width 3" ">:!" \
@@ -14,15 +13,16 @@ start "!:.include=$TMP/old.conf.:!" "!:=border.with=2=:!" \
 export NAITRE_INSTANCE_SIGNATURE=$TMP/naitre-$NAITRE.sock
 msg() { timeout 10 "$OUT/build/hud-msg" "$@" 2>/dev/null; echo "=$?"; }
 check "errors" "$(msg verify)" "Loaded $F
-Loaded $TMP/naitre.conf
-Loaded $TMP/old.conf
-Error: $TMP/old.conf:6: Unknown windowrule option: app_id
-Error: $TMP/old.conf:7: Not a comment and not key=value: bogus
-Error: $TMP/old.conf:8: Unknown key: nonsense
-Error: $TMP/old.conf:9: Cannot open $TMP/missing.conf: No such file or directory
+Loaded $TMP/base.AKUTEN
+Loaded $TMP/more.AKUTEN
+Error: $TMP/more.AKUTEN:9: expected !:=name=value=:!: !:=nonsense=1
+Error: $TMP/more.AKUTEN:10: cannot read $TMP/missing.AKUTEN
+Error: $TMP/more.AKUTEN:10: $TMP/old.conf is not an .AKUTEN file
 Error: $F:3: unknown option border.with
+Error: $TMP/more.AKUTEN:6: \"app_id\" is not known here
+Error: $TMP/more.AKUTEN:7: expected -> in \"bogus\"
 Error: $F:9: expected -> in \"Super +\"
-6 errors
+7 errors
 =1"
 check "layouts" "$(msg get all-layers)" ";; AKUTEN 1
 !:< layouts:workspaces
@@ -45,10 +45,10 @@ check "a changed layout splits the range" "$(msg get all-layers)" ";; AKUTEN 1
 =0"
 input a:v s:500
 check "a block for each monitor" "$(msg get all-layers | grep -c '^!:< layouts_[A-Za-z0-9_]*:workspaces$')" 2
-printf '%s\n' "!:.include=$TMP/naitre.conf.:!" "!:< k:keys" "  Alt + r -> reload" ">:!" >"$F"
+printf '%s\n' "!:.include=$TMP/base.AKUTEN.:!" "!:< k:keys" "  Alt + r -> reload" ">:!" >"$F"
 input a:r s:500
 check "mistakes removed" "$(msg verify)" "Loaded $F
-Loaded $TMP/naitre.conf
+Loaded $TMP/base.AKUTEN
 No errors
 =0"
 finish

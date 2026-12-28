@@ -1,5 +1,4 @@
 #include <ctype.h>
-#include <libgen.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -368,8 +367,6 @@ typedef struct {
 
 	struct xkb_rule_names xkb_rules;
 
-	char keymode[28];
-
 	struct xkb_context *ctx;
 	struct xkb_keymap *keymap;
 } Config;
@@ -377,8 +374,7 @@ typedef struct {
 typedef int32_t (*FuncType)(const Arg *);
 Config config;
 
-void parse_config_file(Config *config, const char *file_path);
-static bool akuten_parse_config(Config *config);
+static void akuten_parse_config(Config *config);
 
 /* What "hud-msg verify" prints: the files of the last loading, and the errors
  * in them */
@@ -512,38 +508,6 @@ char *sanitize_string(char *str) {
 	return str;
 }
 
-// 解析bind组合字符串
-void parse_bind_flags(const char *str, KeyBinding *kb) {
-
-	// 检查是否以"bind"开头
-	if (strncmp(str, "bind", 4) != 0) {
-		return;
-	}
-
-	const char *suffix = str + 4; // 跳过"bind"
-
-	// 遍历后缀字符
-	for (int32_t i = 0; suffix[i] != '\0'; i++) {
-		switch (suffix[i]) {
-		case 's':
-			kb->keysymcode.type = KEY_TYPE_SYM;
-			break;
-		case 'l':
-			kb->islockapply = true;
-			break;
-		case 'r':
-			kb->isreleaseapply = true;
-			break;
-		case 'p':
-			kb->ispassapply = true;
-			break;
-		default:
-			// 忽略其他字符或可根据需要处理错误
-			break;
-		}
-	}
-}
-
 int32_t parse_circle_direction(const char *str) {
 	// 将输入字符串转换为小写
 	char lowerStr[10];
@@ -583,26 +547,6 @@ int32_t parse_direction(const char *str) {
 		return RIGHT;
 	} else {
 		return UNDIR;
-	}
-}
-
-int32_t parse_fold_state(const char *str) {
-	// 将输入字符串转换为小写
-	char lowerStr[10];
-	int32_t i = 0;
-	while (str[i] && i < 9) {
-		lowerStr[i] = tolower(str[i]);
-		i++;
-	}
-	lowerStr[i] = '\0';
-
-	// 根据转换后的小写字符串返回对应的枚举值
-	if (strcmp(lowerStr, "fold") == 0) {
-		return FOLD;
-	} else if (strcmp(lowerStr, "unfold") == 0) {
-		return UNFOLD;
-	} else {
-		return INVALIDFOLD;
 	}
 }
 
@@ -1253,54 +1197,8 @@ static void bind_list_add(Config *config, const char *group, const char *keys,
 	config->bind_list = list;
 }
 
-/* The same for the value of a bind, mousebind, axisbind or gesturebind, which
- * has been parsed already */
-static void bind_list_add_classic(Config *config, const char *key,
-								  const char *value) {
-	char mods[256], what[256], fingers[256] = "", keys[1024] = "", group[64];
-	int32_t end = 0, more = 0;
-	size_t len = 0;
-
-	sscanf(value, "%255[^,],%255[^,],%n", mods, what, &end);
-	if (*key == 'g')
-		sscanf(value + end, "%255[^,],%n", fingers, &more);
-	trim_whitespace(what);
-	trim_whitespace(fingers);
-
-	char *save = NULL;
-	for (char *mod = strtok_r(mods, "+", &save); mod;
-		 mod = strtok_r(NULL, "+", &save)) {
-		trim_whitespace(mod);
-		if (strcasecmp(mod, "none") != 0)
-			len += snprintf(keys + len, sizeof(keys) - len, "%s + ", mod);
-	}
-	snprintf(keys + len, sizeof(keys) - len, "%s%s%s%s", fingers,
-			 *fingers ? " fingers " : "", what,
-			 *key == 'b' && strchr(key + 4, 'r') ? " (release)" : "");
-
-	if (*key != 'b')
-		snprintf(group, sizeof(group), "%s",
-				 *key == 'm'   ? "mouse"
-				 : *key == 'a' ? "scroll"
-							   : "swipe");
-	else if (strcmp(config->keymode, "default") == 0)
-		snprintf(group, sizeof(group), "keys");
-	else
-		snprintf(group, sizeof(group), "keys (mode %s)", config->keymode);
-
-	char *action = strdup(value + end + more);
-	char *comma = strchr(action, ',');
-	if (comma)
-		*comma = ' ';
-	trim_whitespace(action);
-	bind_list_add(config, group, keys, action);
-	free(action);
-}
-
 void parse_option(Config *config, char *key, char *value) {
-	if (strcmp(key, "keymode") == 0) {
-		snprintf(config->keymode, sizeof(config->keymode), "%.27s", value);
-	} else if (strcmp(key, "animations") == 0) {
+	if (strcmp(key, "animations") == 0) {
 		config->animations = atoi(value);
 	} else if (strcmp(key, "layer_animations") == 0) {
 		config->layer_animations = atoi(value);
@@ -2107,560 +2005,9 @@ void parse_option(Config *config, char *key, char *value) {
 			token = strtok(NULL, ",");
 		}
 		config->window_rules_count++;
-	} else if (strcmp(key, "monitorrule") == 0) {
-		config->monitor_rules =
-			realloc(config->monitor_rules, (config->monitor_rules_count + 1) *
-											sizeof(ConfigMonitorRule));
-		if (!config->monitor_rules) {
-			config_error("Failed to allocate memory for monitor rules");
-			return;
-		}
-
-		ConfigMonitorRule *rule =
-			&config->monitor_rules[config->monitor_rules_count];
-		memset(rule, 0, sizeof(ConfigMonitorRule));
-
-		// 临时存储每个字段的原始字符串
-		char raw_name[256], raw_layout[256];
-		char raw_mfact[256], raw_nmaster[256], raw_rr[256];
-		char raw_scale[256], raw_x[256], raw_y[256], raw_width[256],
-			raw_height[256], raw_refresh[256];
-
-		// 先读取所有字段为字符串
-		int32_t parsed =
-			sscanf(value,
-				   "%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255["
-				   "^,],%255[^,],%255[^,],%255[^,],%255[^,],%255s",
-				   raw_name, raw_mfact, raw_nmaster, raw_layout, raw_rr,
-				   raw_scale, raw_x, raw_y, raw_width, raw_height, raw_refresh);
-
-		if (parsed == 11) {
-			// 修剪每个字段的空格
-			trim_whitespace(raw_name);
-			trim_whitespace(raw_mfact);
-			trim_whitespace(raw_nmaster);
-			trim_whitespace(raw_layout);
-			trim_whitespace(raw_rr);
-			trim_whitespace(raw_scale);
-			trim_whitespace(raw_x);
-			trim_whitespace(raw_y);
-			trim_whitespace(raw_width);
-			trim_whitespace(raw_height);
-			trim_whitespace(raw_refresh);
-
-			// 转换修剪后的字符串为特定类型
-			rule->name = strdup(raw_name);
-			rule->layout = strdup(raw_layout);
-			rule->mfact = atof(raw_mfact);
-			rule->nmaster = atoi(raw_nmaster);
-			rule->rr = atoi(raw_rr);
-			rule->scale = atof(raw_scale);
-			rule->x = atoi(raw_x);
-			rule->y = atoi(raw_y);
-			rule->width = atoi(raw_width);
-			rule->height = atoi(raw_height);
-			rule->refresh = atof(raw_refresh);
-
-			if (!rule->name || !rule->layout) {
-				if (rule->name)
-					free((void *)rule->name);
-				if (rule->layout)
-					free((void *)rule->layout);
-				config_error("Failed to allocate memory for monitor rule");
-				return;
-			}
-
-			config->monitor_rules_count++;
-		} else {
-			config_error("Invalid monitorrule format: %s", value);
-		}
-	} else if (strncmp(key, "env", 3) == 0) {
-
-		char env_type[256], env_value[256];
-		if (sscanf(value, "%255[^,],%255[^\n]", env_type, env_value) < 2) {
-			config_error("Invalid bind format: %s", value);
-			return;
-		}
-		trim_whitespace(env_type);
-		trim_whitespace(env_value);
-
-		ConfigEnv *env = calloc(1, sizeof(ConfigEnv));
-		env->type = strdup(env_type);
-		env->value = strdup(env_value);
-
-		config->env =
-			realloc(config->env, (config->env_count + 1) * sizeof(ConfigEnv));
-		if (!config->env) {
-			free(env->type);
-			free(env->value);
-			free(env);
-			config_error("Failed to allocate memory for env");
-			return;
-		}
-
-		config->env[config->env_count] = env;
-		config->env_count++;
-
-	} else if (strncmp(key, "exec", 9) == 0) {
-		char **new_exec =
-			realloc(config->exec, (config->exec_count + 1) * sizeof(char *));
-		if (!new_exec) {
-			config_error("Failed to allocate memory for exec");
-			return;
-		}
-		config->exec = new_exec;
-
-		config->exec[config->exec_count] = strdup(value);
-		if (!config->exec[config->exec_count]) {
-			config_error("Failed to duplicate exec string");
-			return;
-		}
-
-		config->exec_count++;
-
-	} else if (strncmp(key, "exec-once", 9) == 0) {
-
-		char **new_exec_once = realloc(
-			config->exec_once, (config->exec_once_count + 1) * sizeof(char *));
-		if (!new_exec_once) {
-			config_error("Failed to allocate memory for exec_once");
-			return;
-		}
-		config->exec_once = new_exec_once;
-
-		config->exec_once[config->exec_once_count] = strdup(value);
-		if (!config->exec_once[config->exec_once_count]) {
-			config_error("Failed to duplicate exec_once string");
-			return;
-		}
-
-		config->exec_once_count++;
-
-	} else if (regex_match("^bind[s|l|r|p]*$", key)) {
-		config->key_bindings =
-			realloc(config->key_bindings,
-					(config->key_bindings_count + 1) * sizeof(KeyBinding));
-		if (!config->key_bindings) {
-			config_error("Failed to allocate memory for key bindings");
-			return;
-		}
-
-		KeyBinding *binding = &config->key_bindings[config->key_bindings_count];
-		memset(binding, 0, sizeof(KeyBinding));
-
-		char mod_str[256], keysym_str[256], func_name[256],
-			arg_value[256] = "0\0", arg_value2[256] = "0\0",
-			arg_value3[256] = "0\0", arg_value4[256] = "0\0",
-			arg_value5[256] = "0\0";
-		if (sscanf(value,
-				   "%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255["
-				   "^,],%255[^\n]",
-				   mod_str, keysym_str, func_name, arg_value, arg_value2,
-				   arg_value3, arg_value4, arg_value5) < 3) {
-			config_error("Invalid bind format: %s", value);
-			return;
-		}
-		trim_whitespace(mod_str);
-		trim_whitespace(keysym_str);
-		trim_whitespace(func_name);
-		trim_whitespace(arg_value);
-		trim_whitespace(arg_value2);
-		trim_whitespace(arg_value3);
-		trim_whitespace(arg_value4);
-		trim_whitespace(arg_value5);
-
-		strcpy(binding->mode, config->keymode);
-		if (strcmp(binding->mode, "common") == 0) {
-			binding->iscommonmode = true;
-			binding->isdefaultmode = false;
-		} else if (strcmp(binding->mode, "default") == 0) {
-			binding->isdefaultmode = true;
-			binding->iscommonmode = false;
-		} else {
-			binding->isdefaultmode = false;
-			binding->iscommonmode = false;
-		}
-
-		parse_bind_flags(key, binding);
-		binding->keysymcode =
-			parse_key(keysym_str, binding->keysymcode.type == KEY_TYPE_SYM);
-		binding->mod = parse_mod(mod_str);
-		binding->arg.v = NULL;
-		binding->arg.v2 = NULL;
-		binding->arg.v3 = NULL;
-		binding->func =
-			parse_func_name(func_name, &binding->arg, arg_value, arg_value2,
-							arg_value3, arg_value4, arg_value5);
-		if (!binding->func) {
-			if (binding->arg.v) {
-				free(binding->arg.v);
-				binding->arg.v = NULL;
-			}
-			if (binding->arg.v2) {
-				free(binding->arg.v2);
-				binding->arg.v2 = NULL;
-			}
-			if (binding->arg.v3) {
-				free(binding->arg.v3);
-				binding->arg.v3 = NULL;
-			}
-			config_error("Unknown function in bind: %s", func_name);
-		} else {
-			config->key_bindings_count++;
-			bind_list_add_classic(config, key, value);
-		}
-
-	} else if (strncmp(key, "mousebind", 9) == 0) {
-		config->mouse_bindings =
-			realloc(config->mouse_bindings,
-					(config->mouse_bindings_count + 1) * sizeof(MouseBinding));
-		if (!config->mouse_bindings) {
-			config_error("Failed to allocate memory for mouse bindings");
-			return;
-		}
-
-		MouseBinding *binding =
-			&config->mouse_bindings[config->mouse_bindings_count];
-		memset(binding, 0, sizeof(MouseBinding));
-
-		char mod_str[256], button_str[256], func_name[256],
-			arg_value[256] = "0\0", arg_value2[256] = "0\0",
-			arg_value3[256] = "0\0", arg_value4[256] = "0\0",
-			arg_value5[256] = "0\0";
-		if (sscanf(value,
-				   "%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255["
-				   "^,],%255[^\n]",
-				   mod_str, button_str, func_name, arg_value, arg_value2,
-				   arg_value3, arg_value4, arg_value5) < 3) {
-			config_error("Invalid mousebind format: %s", value);
-			return;
-		}
-		trim_whitespace(mod_str);
-		trim_whitespace(button_str);
-		trim_whitespace(func_name);
-		trim_whitespace(arg_value);
-		trim_whitespace(arg_value2);
-		trim_whitespace(arg_value3);
-		trim_whitespace(arg_value4);
-		trim_whitespace(arg_value5);
-
-		binding->mod = parse_mod(mod_str);
-		char *second = strchr(button_str, '+');
-		if (second) {
-			*second++ = '\0';
-			trim_whitespace(button_str);
-			trim_whitespace(second);
-			binding->button2 = parse_button(second);
-		}
-		binding->button = parse_button(button_str);
-		if (second && (!binding->button || !binding->button2)) {
-			config_error("Unknown button in mousebind: %s", value);
-			return;
-		}
-		binding->arg.v = NULL;
-		binding->arg.v2 = NULL;
-		binding->arg.v3 = NULL;
-		binding->func =
-			parse_func_name(func_name, &binding->arg, arg_value, arg_value2,
-							arg_value3, arg_value4, arg_value5);
-		if (!binding->func) {
-			if (binding->arg.v) {
-				free(binding->arg.v);
-				binding->arg.v = NULL;
-			}
-			if (binding->arg.v2) {
-				free(binding->arg.v2);
-				binding->arg.v2 = NULL;
-			}
-			if (binding->arg.v3) {
-				free(binding->arg.v3);
-				binding->arg.v3 = NULL;
-			}
-			config_error("Unknown function in mousebind: %s",
-					func_name);
-		} else {
-			config->mouse_bindings_count++;
-			bind_list_add_classic(config, key, value);
-		}
-	} else if (strncmp(key, "axisbind", 8) == 0) {
-		config->axis_bindings =
-			realloc(config->axis_bindings,
-					(config->axis_bindings_count + 1) * sizeof(AxisBinding));
-		if (!config->axis_bindings) {
-			config_error("Failed to allocate memory for axis bindings");
-			return;
-		}
-
-		AxisBinding *binding =
-			&config->axis_bindings[config->axis_bindings_count];
-		memset(binding, 0, sizeof(AxisBinding));
-
-		char mod_str[256], dir_str[256], func_name[256],
-			arg_value[256] = "0\0", arg_value2[256] = "0\0",
-			arg_value3[256] = "0\0", arg_value4[256] = "0\0",
-			arg_value5[256] = "0\0";
-		if (sscanf(value,
-				   "%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255["
-				   "^,],%255[^\n]",
-				   mod_str, dir_str, func_name, arg_value, arg_value2,
-				   arg_value3, arg_value4, arg_value5) < 3) {
-			config_error("Invalid axisbind format: %s", value);
-			return;
-		}
-
-		trim_whitespace(mod_str);
-		trim_whitespace(dir_str);
-		trim_whitespace(func_name);
-		trim_whitespace(arg_value);
-		trim_whitespace(arg_value2);
-		trim_whitespace(arg_value3);
-		trim_whitespace(arg_value4);
-		trim_whitespace(arg_value5);
-
-		binding->mod = parse_mod(mod_str);
-		binding->dir = parse_direction(dir_str);
-		binding->arg.v = NULL;
-		binding->arg.v2 = NULL;
-		binding->arg.v3 = NULL;
-		binding->func =
-			parse_func_name(func_name, &binding->arg, arg_value, arg_value2,
-							arg_value3, arg_value4, arg_value5);
-
-		if (!binding->func) {
-			if (binding->arg.v) {
-				free(binding->arg.v);
-				binding->arg.v = NULL;
-			}
-			if (binding->arg.v2) {
-				free(binding->arg.v2);
-				binding->arg.v2 = NULL;
-			}
-			if (binding->arg.v3) {
-				free(binding->arg.v3);
-				binding->arg.v3 = NULL;
-			}
-			config_error("Unknown function in axisbind: %s",
-					func_name);
-		} else {
-			config->axis_bindings_count++;
-			bind_list_add_classic(config, key, value);
-		}
-
-	} else if (strncmp(key, "switchbind", 10) == 0) {
-		config->switch_bindings = realloc(config->switch_bindings,
-										  (config->switch_bindings_count + 1) *
-											  sizeof(SwitchBinding));
-		if (!config->switch_bindings) {
-			config_error("Failed to allocate memory for switch bindings");
-			return;
-		}
-
-		SwitchBinding *binding =
-			&config->switch_bindings[config->switch_bindings_count];
-		memset(binding, 0, sizeof(SwitchBinding));
-
-		char fold_str[256], func_name[256],
-			arg_value[256] = "0\0", arg_value2[256] = "0\0",
-			arg_value3[256] = "0\0", arg_value4[256] = "0\0",
-			arg_value5[256] = "0\0";
-		if (sscanf(value,
-				   "%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255["
-				   "^\n]",
-				   fold_str, func_name, arg_value, arg_value2, arg_value3,
-				   arg_value4, arg_value5) < 3) {
-			config_error("Invalid switchbind format: %s", value);
-			return;
-		}
-		trim_whitespace(fold_str);
-		trim_whitespace(func_name);
-		trim_whitespace(arg_value);
-		trim_whitespace(arg_value2);
-		trim_whitespace(arg_value3);
-		trim_whitespace(arg_value4);
-		trim_whitespace(arg_value5);
-
-		binding->fold = parse_fold_state(fold_str);
-		binding->func =
-			parse_func_name(func_name, &binding->arg, arg_value, arg_value2,
-							arg_value3, arg_value4, arg_value5);
-
-		if (!binding->func) {
-			if (binding->arg.v) {
-				free(binding->arg.v);
-				binding->arg.v = NULL;
-			}
-			if (binding->arg.v2) {
-				free(binding->arg.v2);
-				binding->arg.v2 = NULL;
-			}
-			if (binding->arg.v3) {
-				free(binding->arg.v3);
-				binding->arg.v3 = NULL;
-			}
-			config_error("Unknown function in switchbind: %s",
-					func_name);
-		} else {
-			config->switch_bindings_count++;
-		}
-
-	} else if (strncmp(key, "gesturebind", 11) == 0) {
-		config->gesture_bindings = realloc(
-			config->gesture_bindings,
-			(config->gesture_bindings_count + 1) * sizeof(GestureBinding));
-		if (!config->gesture_bindings) {
-			config_error("Failed to allocate memory for axis gesturebind");
-			return;
-		}
-
-		GestureBinding *binding =
-			&config->gesture_bindings[config->gesture_bindings_count];
-		memset(binding, 0, sizeof(GestureBinding));
-
-		char mod_str[256], motion_str[256], fingers_count_str[256],
-			func_name[256], arg_value[256] = "0\0", arg_value2[256] = "0\0",
-							arg_value3[256] = "0\0", arg_value4[256] = "0\0",
-							arg_value5[256] = "0\0";
-		if (sscanf(value,
-				   "%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255[^,],%255["
-				   "^,],%255[^,],%255[^\n]",
-				   mod_str, motion_str, fingers_count_str, func_name, arg_value,
-				   arg_value2, arg_value3, arg_value4, arg_value5) < 4) {
-			config_error("Invalid gesturebind format: %s", value);
-			return;
-		}
-
-		trim_whitespace(mod_str);
-		trim_whitespace(motion_str);
-		trim_whitespace(fingers_count_str);
-		trim_whitespace(func_name);
-		trim_whitespace(arg_value);
-		trim_whitespace(arg_value2);
-		trim_whitespace(arg_value3);
-		trim_whitespace(arg_value4);
-		trim_whitespace(arg_value5);
-
-		binding->mod = parse_mod(mod_str);
-		binding->motion = parse_direction(motion_str);
-		binding->fingers_count = atoi(fingers_count_str);
-		binding->arg.v = NULL;
-		binding->arg.v2 = NULL;
-		binding->arg.v3 = NULL;
-		binding->func =
-			parse_func_name(func_name, &binding->arg, arg_value, arg_value2,
-							arg_value3, arg_value4, arg_value5);
-
-		if (!binding->func) {
-			if (binding->arg.v) {
-				free(binding->arg.v);
-				binding->arg.v = NULL;
-			}
-			if (binding->arg.v2) {
-				free(binding->arg.v2);
-				binding->arg.v2 = NULL;
-			}
-			if (binding->arg.v3) {
-				free(binding->arg.v3);
-				binding->arg.v3 = NULL;
-			}
-			config_error("Unknown function in axisbind: %s",
-					func_name);
-		} else {
-			config->gesture_bindings_count++;
-			bind_list_add_classic(config, key, value);
-		}
-
-	} else if (strncmp(key, "source", 6) == 0) {
-		parse_config_file(config, value);
 	} else {
 		config_error("Unknown key: %s", key);
 	}
-}
-
-void parse_config_line(Config *config, const char *line) {
-	char key[256], value[256];
-	if (sscanf(line, "%255[^=]=%255[^\n]", key, value) != 2) {
-		/* an empty value is fine */
-		if (!strchr(line, '=') && line[strspn(line, " \t\r\n")] &&
-			line[strspn(line, " \t")] != '#')
-			config_error("Not a comment and not key=value: %.*s",
-						 (int32_t)strcspn(line, "\r\n"), line);
-		return;
-	}
-
-	// Then trim each part separately
-	trim_whitespace(key);
-	trim_whitespace(value);
-
-	parse_option(config, key, value);
-}
-
-void parse_config_file(Config *config, const char *file_path) {
-	FILE *file;
-	char full_path[1024] = "";
-
-	if (file_path[0] == '.' && file_path[1] == '/') {
-		// Relative path
-
-		if (cli_config_path) {
-			char *config_path = strdup(cli_config_path);
-			char *config_dir = dirname(config_path);
-			snprintf(full_path, sizeof(full_path), "%s/%s", config_dir,
-					 file_path + 1);
-			free(config_path);
-		} else {
-			const char *home = getenv("HOME");
-			if (!home) {
-				config_error("HOME environment variable not set.");
-				return;
-			}
-			snprintf(full_path, sizeof(full_path), "%s/.config/naitre/%s", home,
-					 file_path + 1);
-		}
-		file = fopen(full_path, "r");
-
-	} else if (file_path[0] == '~' &&
-			   (file_path[1] == '/' || file_path[1] == '\0')) {
-		// Home directory
-
-		const char *home = getenv("HOME");
-		if (!home) {
-			config_error("HOME environment variable not set.");
-			return;
-		}
-		snprintf(full_path, sizeof(full_path), "%s%s", home, file_path + 1);
-		file = fopen(full_path, "r");
-
-	} else {
-		// Absolute path
-		file = fopen(file_path, "r");
-	}
-
-	const char *used_path = *full_path ? full_path : file_path;
-	if (!file) {
-		config_error("Cannot open %s: %s", used_path, strerror(errno));
-		return;
-	}
-
-	const char *outer_file = config_file;
-	int32_t outer_line = config_line;
-	config_file = used_path;
-	config_line = 0;
-	config_report_add("Loaded %s\n", used_path);
-
-	char line[512];
-	bool whole = true; /* the last piece ended its line */
-	while (fgets(line, sizeof(line), file)) {
-		config_line += whole;
-		whole = strchr(line, '\n') != NULL;
-		if (line[0] == '#' || line[0] == '\n') {
-			continue;
-		}
-		parse_config_line(config, line);
-	}
-
-	config_file = outer_file;
-	config_line = outer_line;
-	fclose(file);
 }
 
 void free_circle_layout(Config *config) {
@@ -3333,8 +2680,6 @@ void set_default_key_bindings(Config *config) {
 
 void parse_config(void) {
 
-	char filename[1024];
-
 	free_config();
 
 	// 重置config结构体，确保所有指针初始化为NULL
@@ -3373,30 +2718,8 @@ void parse_config(void) {
 	config.tag_rules = NULL;
 	config.tag_rules_count = 0;
 	config.cursor_theme = NULL;
-	strcpy(config.keymode, "default");
 
 	create_config_keymap();
-
-	if (cli_config_path) {
-		snprintf(filename, sizeof(filename), "%s", cli_config_path);
-	} else {
-		// 获取当前用户家目录
-		const char *homedir = getenv("HOME");
-		if (!homedir) {
-			// 如果获取失败，则无法继续
-			return;
-		}
-		// 构建日志文件路径
-		snprintf(filename, sizeof(filename), "%s/.config/naitre/config.conf",
-				 homedir);
-
-		// 检查文件是否存在
-		if (access(filename, F_OK) != 0) {
-			// 如果文件不存在，则使用 /etc/mango/config.conf
-			snprintf(filename, sizeof(filename), "%s/naitre/config.conf",
-					 SYSCONFDIR);
-		}
-	}
 
 	free(config_report);
 	config_report = NULL;
@@ -3404,8 +2727,7 @@ void parse_config(void) {
 	config_loading = true;
 
 	set_value_default();
-	if (cli_config_path || !akuten_parse_config(&config))
-		parse_config_file(&config, filename);
+	akuten_parse_config(&config);
 	config_loading = false;
 	set_default_key_bindings(&config);
 	override_config();

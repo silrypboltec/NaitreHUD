@@ -34,7 +34,7 @@ done
 # source that starts at 0.5x.
 if [ -n "$zoom" ]; then
 	mkdir -p "$NESTED_OUT/zoom-src"
-	for f in meson.build meson_options.txt src protocols hud-msg tests assets config.conf naitre.desktop; do
+	for f in meson.build meson_options.txt src protocols hud-msg tests assets config.AKUTEN naitre.desktop; do
 		cp -r --preserve=timestamps -T "$ROOT/$f" "$NESTED_OUT/zoom-src/$f"
 	done
 	inf=$NESTED_OUT/zoom-src/src/layout/infinite.h

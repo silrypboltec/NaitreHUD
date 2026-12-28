@@ -14,13 +14,7 @@
 
 ## Start Here
 
-**1.** Turn the format on in Home Manager:
-
-```nix
-wayland.windowManager.naitre.akuma.enable = true;
-```
-
-**2.** Write this to `~/.config/naitre/config.AKUTEN`. It is a complete configuration:
+**1.** Write this to `~/.config/naitre/config.AKUTEN`. It is a complete configuration:
 
 ```
 ;; AKUTEN 1
@@ -46,10 +40,10 @@ wayland.windowManager.naitre.akuma.enable = true;
 >:!
 ```
 
-**3.** Log in again. From now on, `Alt + Shift + r` reads your changes.
+**2.** Log in again. From now on, `Alt + Shift + r` reads your changes.
 
 > [!TIP]
-> [`config.AKUTEN`](config.AKUTEN) in this repository is a full example to copy from. To keep the file in your Nix configuration, use `akuma.settings = builtins.readFile ./config.AKUTEN;`.
+> [`config.AKUTEN`](config.AKUTEN) in this repository is a full example to copy from. To keep the file in your Nix configuration, use the Home Manager option `wayland.windowManager.naitre.settings = builtins.readFile ./config.AKUTEN;`.
 
 ---
 
@@ -150,10 +144,10 @@ I like thin borders.
 
 ### Several files
 
-`include` reads more files at this place. They can be `.AKUTEN` files or old `.conf` files. Paths start with `/`, with `~/`, or at the folder of this file.
+`include` reads more files at this place. Their names have to end in `.AKUTEN`. Paths start with `/`, with `~/`, or at the folder of this file.
 
 ```text
-!:.include=keys.AKUTEN, ~/.config/naitre/exit.conf.:!
+!:.include=keys.AKUTEN, ~/notes/rules.AKUTEN.:!
 ```
 
 If an option is set twice, the later one counts.
@@ -250,6 +244,22 @@ You can have as many blocks of a kind as you like, and any [action](#actions) wo
 >:!
 ```
 
+#### Keys that press other keys
+
+`ydotool` can press keys and buttons for you. The modifiers of the binding do not mix with them, although you still hold them down: this is `Shift` and a right click, without `Alt`.
+
+```
+!:< shift_right_click:sh
+  ydotool key 42:1; ydotool click 0xC1; ydotool key 42:0
+>:!
+
+!:< clicking:keys
+  Alt + b -> run !:=shift_right_click=:!
+>:!
+```
+
+X11 programs may still see the held modifier.
+
 ### `mouse`
 
 Buttons are `Left`, `Right`, `Middle`, `Side`, `Extra`, `Forward`, `Back` and `Task`. Two buttons joined with `+` have to be held together.
@@ -300,6 +310,8 @@ Without a modifier, buttons only work in the overview, so that normal clicks sta
 ```
 
 ### `startup` and `reload`
+
+With Home Manager, you can also use its options `startup` and `reload`, see the [README](README.md#nixos).
 
 Every line is a shell command of its own, and all of them start at the same time. `startup` runs once. `reload` runs at the start and after every reload.
 
@@ -902,7 +914,7 @@ For `tile`, `right_tile`, `center_tile`, `deck` and their vertical versions: the
 
 ## Coming From config.conf
 
-You do not have to convert everything at once: `include` your old file and move things over bit by bit.
+`config.conf`, the format of older versions, is not read anymore. These tables have the new name of everything in it. `hud-msg` still takes the old names of actions.
 
 | config.conf | config.AKUTEN |
 |---|---|
@@ -1241,12 +1253,11 @@ Error: /home/you/.config/naitre/config.AKUTEN:12: unknown action "clos"
 
 | Problem | Look at |
 |---|---|
-| Nothing of the file is used | Does `~/.config/naitre/akuma.enable` exist? Home Manager creates it with `akuma.enable = true;`. `naitre -c FILE` only reads the `config.conf` format |
+| Nothing of the file is used | Is it `~/.config/naitre/config.AKUTEN`? The first line of `hud-msg verify` shows which files were read |
 | One option does nothing | Does its name have a dot? `!:=border=2=:!` is only a variable |
 | A whole block is missing | Does it end with `>:!` on a line of its own? Does a later block have the same name? |
 | A function does nothing | Does something refer to it? Only a reference runs it. Is its program installed? |
 | A text is read as an option | Put `!:=` in `` `backticks` `` when you only want to write about it |
-| The keys of the exit script are missing | `include` the files that the `scripts.*` options of Home Manager create |
 | A change needs a new login | The background color, XWayland, explicit sync and HDR are only read at the start |
 
-There is no way to lock yourself out: if `config.AKUTEN` cannot be read, NaitreHUD uses `config.conf`, and `Ctrl + Alt + F2` always leads to a text console.
+There is no way to lock yourself out: `Ctrl + Alt + F2` always leads to a text console.

@@ -1,12 +1,12 @@
 # Panning and zooming the canvas with a mouse.
 LAYOUT=infinite
 . "$(dirname "$0")/../lib.sh"
-start axisbind=Alt,UP,infinite_zoom \
-	mousebind=Alt,btn_left,moveresize,curmove mousebind=Alt,btn_right,moveresize,curresize \
-	mousebind=Alt,btn_left+btn_right,infinite_pan \
-	mousebind=Ctrl,btn_left,infinite_zoom,+2 mousebind=Ctrl,btn_right,infinite_zoom,-2 \
-	mousebind=Ctrl,btn_left,killclient bind=Alt,l,setlayout,tile \
-	mousebind=Shift,btn_right+btn_nonsense,killclient
+start "$(block scroll "Alt + Up -> canvas zoom")" "$(block mouse \
+	"Alt + Left -> drag move" "Alt + Right -> drag resize" \
+	"Alt + Left + Right -> canvas pan" \
+	"Ctrl + Left -> canvas zoom 2" "Ctrl + Right -> canvas zoom -2" \
+	"Ctrl + Left -> close" "Shift + Right + Nonsense -> close")" \
+	"$(block keys "Alt + l -> layout tile")"
 term "printf '\033[41m'; clear; sleep 100"
 # left edge, right edge and top of the window, borders included
 box() {

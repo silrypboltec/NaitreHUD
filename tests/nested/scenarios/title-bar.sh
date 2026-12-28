@@ -1,6 +1,6 @@
-# cell_swallows_window=1: typing, fullscreen, floating, maximized, off again.
+# prompt.titlebar: typing, fullscreen, floating, maximized, off again.
 . "$(dirname "$0")/../lib.sh"
-start cell_swallows_window=1
+start "!:=prompt.titlebar=on=:!"
 term "seq 100; sleep 100"; term "seq 100; sleep 100"
 shot off; input a:t s:300 "t:calc(1+2" s:200; shot on
 cmd ")"; input a:f s:400; shot fullscreen

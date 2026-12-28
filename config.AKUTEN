@@ -1,8 +1,7 @@
 ;; AKUTEN 1
 # NaitreHUD
 
-The same settings as config.conf, for `~/.config/naitre/config.AKUTEN`. It is read
-if `wayland.windowManager.naitre.akuma.enable = true;` is set in Home Manager.
+The default configuration, to copy to `~/.config/naitre/config.AKUTEN`.
 Only the `!:` parts are settings. Everything else, like this text, is for you.
 AKUTEN.md explains all of them.
 
@@ -30,11 +29,6 @@ A name without a dot is yours to choose. Write it as $terminal further down.
   ;; when NaitreHUD starts, and again after every reload
   xwayland-satellite :0
 >:!
-
-## Other files
-AKUTEN files, or files in the style of config.conf.
-
-!:.include=~/.config/naitre/pavucontrol.conf, ~/.config/naitre/vicinae-dmenu-run.conf, ~/.config/naitre/exit.conf.:!
 
 ## Environment
 !:=env.GBM_BACKEND=nvidia-drm=:!

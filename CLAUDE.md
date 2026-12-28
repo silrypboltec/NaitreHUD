@@ -1,6 +1,6 @@
 # NaitreHUD
 
-Wayland compositor in C: a fork of MangoWC (itself based on dwl), on wlroots 0.19 and scenefx 0.4 (`naitre-hdr`: wlroots 0.20 without scenefx). What this fork adds: vertical stacking in the scroller layout, the infinite canvas layout, capture shielding, cell prompts (after Arcan's Pipeworld), and a second configuration format, `config.AKUTEN`. User-facing behaviour is described in `README.md` under "New Features"; read the matching section before changing a feature.
+Wayland compositor in C: a fork of MangoWC (itself based on dwl), on wlroots 0.19 and scenefx 0.4 (`naitre-hdr`: wlroots 0.20 without scenefx). What this fork adds: vertical stacking in the scroller layout, the infinite canvas layout, capture shielding, cell prompts (after Arcan's Pipeworld), and its configuration format, `config.AKUTEN`. User-facing behaviour is described in `README.md` under "New Features"; read the matching section before changing a feature.
 
 ## Build and test
 
@@ -10,7 +10,7 @@ nix develop -c sh -c 'meson setup /tmp/naitre-build . $mesonFlags -Db_sanitize=a
 ```
 
 - The flake only sees files git knows. After creating a file, run `git add -N <file>`, or the Nix build fails with a missing include.
-- `meson test` runs `tests/cell-eval.c` (the command parser) and `tests/akuten.c` (`config.AKUTEN` against `config.conf`). Everything else is covered by `tests/nested/run.sh`, see "Testing a change".
+- `meson test` runs `tests/cell-eval.c` (the command parser) and `tests/akuten.c` (`config.AKUTEN`). Everything else is covered by `tests/nested/run.sh`, see "Testing a change".
 - Faster while working on the parsers, once `tests/nested/run.sh` has created its build directory: `nix develop -c sh -c 'ninja -C ~/.cache/naitre-nested/build akuten-test && meson test --no-rebuild -C ~/.cache/naitre-nested/build'`. `nix build` does not run the tests.
 - Do not use `scripts/build.sh`: it deletes `build/`. Do not run `clang-format`: there is no `.clang-format`, so it would restyle every file.
 - A new library goes into `meson.build`, `nix/default.nix` and `nix/naitre-hdr.nix`.
@@ -29,7 +29,7 @@ nix develop -c sh -c 'meson setup /tmp/naitre-build . $mesonFlags -Db_sanitize=a
 | `src/client/client.h` | Wrappers hiding the difference between xdg and X11 windows |
 | `src/client/scale.h` | Draws the surfaces of zoomed windows, see "Scaled windows" |
 | `src/layout/` | Layouts; `arrange.h` decides who is visible and calls them |
-| `src/config/` | `preset.h` defaults, `parse_config.h` parser, `akuten.h` second format |
+| `src/config/` | `preset.h` defaults, `akuten.h` parser, `parse_config.h` sets the values in `Config` |
 | `src/dispatch/` | Actions that can be bound to keys |
 | `src/ext-protocol/` | Protocols, JSON IPC socket, `capture-shield.h` |
 | `src/cell/` | Cell prompts, see below |
@@ -38,36 +38,35 @@ nix develop -c sh -c 'meson setup /tmp/naitre-build . $mesonFlags -Db_sanitize=a
 | `nix/` | Package, NixOS module, Home Manager module (`hm-modules.nix`) |
 | `tests/` | Unit tests, and `nested/` for everything on screen |
 
-User documentation: [README.md](README.md) (features, installation), [AKUTEN.md](AKUTEN.md) (the whole `config.AKUTEN` format). Examples that also serve as test data: [config.conf](config.conf), [config.AKUTEN](config.AKUTEN).
+User documentation: [README.md](README.md) (features, installation), [AKUTEN.md](AKUTEN.md) (the whole `config.AKUTEN` format). The default configuration, which also serves as test data: [config.AKUTEN](config.AKUTEN).
 
-Config is read from the first of: the file given with `-c` (always in the classic format), `~/.config/naitre/config.AKUTEN` if it is switched on, `~/.config/naitre/config.conf`, `/etc/naitre/config.conf`. `config.conf` in the repo is the default that gets installed. `parse_config` in `parse_config.h` decides this at the start and again on every reload.
+`akuten_parse_config` reads the file given with `-c`. Without one, `~/.config/naitre/home-manager.AKUTEN` (written by the Home Manager module, if there) and then `~/.config/naitre/config.AKUTEN`, or `/etc/naitre/config.AKUTEN` if that is missing. Again on every reload. The `config.conf` of older versions is not supported.
 
 ### Adding a config option
 1. Default in `preset.h`.
 2. In `parse_config.h`: a field in `Config`, the key in `parse_option`, the clamp in `override_config`, the default in `set_value_default`. Missing one of the last two silently ignores the setting or breaks reloading.
 3. `akuten.h`: a line in `akuten_options` (or the table of the rule).
-4. `config.conf`, `config.AKUTEN`, `AKUTEN.md` (name and default) and `README.md`.
+4. `config.AKUTEN`, `AKUTEN.md` (name and default) and `README.md`.
 
 ### Adding a bindable action
 Declare it in `bind_declare.h`, define it in `bind_define.h` (or its feature's file), and add the name to `parse_func_name` in `parse_config.h` and to `akuten_actions` in `akuten.h` and to `AKUTEN.md`.
 
-### The classic parser: things to know
-- Leave its behaviour alone: `config.conf` has to keep working as it is. New syntax belongs in `akuten.h`.
+### `parse_config.h`: things to know
+- `parse_option` and `parse_func_name` take internal names (`borderpx`, `killclient`), which `hud-msg` and `setoption` use as well. Users write those of the tables in `akuten.h`.
 - Report mistakes with `config_error`, never with `fprintf`: it adds file and line, and keeps the message for `hud-msg verify`.
-- `monitorrule` takes 11 values by position, not `name:value` pairs as the other rules do.
 - Every key binding that matches runs, not only the first. Two lines with the same key are allowed.
 - `setoption` appends `,0,0,0` to the value, so a parser of text values has to stop at the first comma, as `parse_accel_profile` does.
 - `rootcolor`, `xwayland_persistence`, `syncobj_enable` and `hdr` only apply at the start. Do not test reloading with them.
 - `devicerule` (`accel_profile`, `accel_speed`) is applied in `configure_pointer`. The name is a regular expression, and the last matching rule wins.
 
 ### `config.AKUTEN`
-The second format, with the syntax of Akuma Tenshi. It is read if the file `~/.config/naitre/akuma.enable` exists, which the Home Manager option `akuma.enable` creates. If `config.AKUTEN` cannot be read, `config.conf` is used.
+The syntax is that of Akuma Tenshi.
 
-`akuten.h` only has syntax and names. Values go through `parse_option` and `parse_func_name` into the same `Config`, so nothing else in the compositor knows about the format. Keep it that way.
+`akuten.h` only has syntax and names. Values go through `parse_option` and `parse_func_name` into `Config`, so nothing else in the compositor knows about the format. Keep it that way.
 
 **How it works.** `akuten_parse_file` runs in two steps:
 1. `akuten_read` collects all definitions of the file and its includes as `AkutenItem`s.
-2. They are applied: options and included `.conf` files first, in their order, then the blocks, because monitors take defaults from the options. A later definition of the same name replaces an earlier one.
+2. They are applied: options first, in their order, then the blocks, because monitors take defaults from the options. A later definition of the same name replaces an earlier one.
 
 | Function | Does |
 |---|---|
@@ -75,35 +74,34 @@ The second format, with the syntax of Akuma Tenshi. It is read if the file `~/.c
 | `akuten_expand` | Inserts `$name` and `!:=name=:!`. An unknown `$name` stays, for the shell. With `keep`, functions stay references |
 | `akuten_call` | The shell command that runs a function, see below |
 | `akuten_output` | Runs a function while the config is read, and returns what it prints |
-| `akuten_value` | Checks a value and converts it to the classic notation, by the type in the table |
+| `akuten_value` | Checks a value and converts it to what `parse_option` takes, by the type in the table |
 | `akuten_action` | `move to workspace 3` to a function and its `Arg`. The longest name that fits wins |
 | `akuten_block_line` | One line of a block, calls the function for its kind |
 | `akuten_error` | Every message goes through it: file, line, `hud-msg verify`, and it counts for the tests |
 
 **Functions.** A block of the kind `sh`, `python` or any program in `PATH` is an `AkutenFunction`. A reference that is all of a shell command becomes `akuten_call`, so it runs with the command and without a time limit. Everywhere else its output is inserted, which blocks the compositor for up to `AKUTEN_TIMEOUT`. The reference for the behaviour is the `akuten` program of Akuma. New places for shell commands go through `akuten_command`.
 
-**Tables.** `akuten_options`, `akuten_window_matches`, `akuten_window_rules`, `akuten_layer_rules`, `akuten_workspace_rules`, `akuten_device_rules` and `akuten_actions` hold the new name, the classic name and the type. The letters for types are explained at `AkutenName` and `AkutenAction`. Settings of `monitors` are in `akuten_monitor`.
+**Tables.** `akuten_options`, `akuten_window_matches`, `akuten_window_rules`, `akuten_layer_rules`, `akuten_workspace_rules`, `akuten_device_rules` and `akuten_actions` hold the name, the internal name and the type. The letters for types are explained at `AkutenName` and `AkutenAction`. Settings of `monitors` are in `akuten_monitor`.
 
 **Rules of the format**
 - Options have a dot in their name, variables do not.
 - Names are positive: `no_border_when_single` became `border.when.single`, with the type `!` that reverses the value.
 - Names of blocks consist of letters, digits, `_` and `.`, no `-`. They have to be unique over all kinds: `basics:keys` and `basics:mouse` replace each other, with an error message.
 - A mistake skips its line and is reported. It must never stop NaitreHUD from starting.
-- `include` takes `.AKUTEN` files, and any other file is read as classic config, including its `exec-once=` lines.
+- `include` only takes `.AKUTEN` files.
 - `canvas pan` and `canvas zoom` on the same scroll line are intended: two fingers pan, the wheel and a pinch zoom.
 
-**`tests/akuten.c`** includes `naitre.c` and compares the `Config` of both formats. It fails if
+**`tests/akuten.c`** includes `naitre.c` and checks the resulting `Config`. It fails if
 - a name in `parse_config.h` is missing in the tables, or the other way round,
-- `config.AKUTEN` and `config.conf` in the repo differ in options, keys, or the number of other entries. Change both together,
+- `config.AKUTEN` in the repo has a mistake,
 - `AKUTEN.md` lacks an option, action or window setting, has a wrong default, or an example with a mistake. Code blocks there without a language are examples; use `text` for anything else.
 
-It does not check descriptions, defaults of animation types, or the tables for layers, workspaces, monitors and devices. A new pointer in `Config` has to be set to NULL in `test_examples`, because the rest is compared byte by byte. To check a converted config, compare the two `Config`s with the helpers of this file (`begin`, `same_key`, `same_action`).
+It does not check descriptions, defaults of animation types, or the tables for layers, workspaces, monitors and devices.
 
 ### Home Manager module (`nix/hm-modules.nix`)
-- `akuma.enable` creates `akuma.enable`. `akuma.settings` is the content of `config.AKUTEN`; if empty, users manage the file themselves.
-- `config.AKUTEN` reads nothing from `settings`, `modularize` or `scripts.*` by itself. Users `include` the generated files: `exit.conf`, `pavucontrol.conf`, `vicinae-dmenu-run.conf`.
-- `modularize.additional` ends up in `config.conf` and does not reach `config.AKUTEN`. Startup lines for both formats belong in a file of their own, included by both.
-- `systemd.variables` and `systemd.extraCommands` are only used in `autostart.sh`, which is only written if `autostart_sh` is set. Nothing in this repo runs that script, so users have to start it, or a script of their own that starts `naitre-session.target`.
+- `settings` is the content of `config.AKUTEN`; if empty, users manage the file themselves.
+- `startup`, `reload` and the script `sessionBootstrap` end up in `home-manager.AKUTEN`, which is separate so that both ways work. Its blocks are called `home_manager_*`.
+- `sessionBootstrap` runs at every start unless `systemd.enable` is off: it hands `systemd.variables` to D-Bus and systemd, then runs `systemd.extraCommands`, which start `naitre-session.target`.
 - To try module changes in a system before pushing: `nixos-rebuild ... --no-write-lock-file --override-input naitre git+file://<path to this repo>`. Only build it; switching the system is up to the user.
 
 ## Windows: things that break easily
@@ -116,7 +114,7 @@ It does not check descriptions, defaults of animation types, or the tables for l
 - `client_is_unmanaged(c)` windows (menus, tooltips) have no border, bar or prompt.
 
 ### HDR (`src/hdr/`)
-- The same source is built twice. `naitre` never has HDR code. With `hdr=1` it replaces itself with `naitre-hdr` (`hdr_start`), which returns to `naitre` if there is no Vulkan (`hdr_give_up`).
+- The same source is built twice. `naitre` never has HDR code. With `system.hdr` it replaces itself with `naitre-hdr` (`hdr_start`), which returns to `naitre` if there is no Vulkan (`hdr_give_up`).
 - `naitre-hdr` is built with `-Dhdr=true`, which defines `NAITRE_HDR`, from the flake input `nixpkgs-hdr`. Never update `nixpkgs` for it: `nix flake update nixpkgs-hdr`.
 - `effects.h` replaces the scenefx functions. New scenefx calls need a counterpart there, and `c->border` is a tree in this build: four rects, and pictures of the corners.
 - `corners.h` rounds windows by replacing two functions of wlroots (`wlr_render_pass_add_texture`, `wlr_scene_buffer_set_opacity`) for the whole process. After updating `nixpkgs-hdr`, check that the scene still passes `&scene_buffer->opacity` as `alpha`, and compare the pictures of `corners` with those of the normal build.
@@ -178,13 +176,13 @@ Bugs here show up on screen or as memory errors. `tests/nested/run.sh [scenario.
 - It only notices crashes, sanitizer reports and explicit checks. Look at the screenshots in `~/.cache/naitre-nested/` for drawing mistakes.
 - Add or extend a scenario with each new feature.
 - `HDR=1 tests/nested/run.sh` runs them with `naitre-hdr`.
-- `AKUTEN=1` before sourcing `lib.sh` makes the lines given to `start` those of a `config.AKUTEN`, see `scenarios/akuten.sh`.
 - There are no libinput devices in there. `scenarios/device-rule.sh` only covers parsing and reloading; the effect on a mouse has to be tried by hand.
 
 Cases that have broken before: `cell_swallows_window` 0 and 1; tile, scroller and infinite layout; zoom 0.5; fullscreen, maximized, floating; animations on; `no_border_when_single` with `smartgaps` 0 and 1; X11 windows (xterm); closing a window while it is hidden; terminal swallowing. For timing bugs, repeat the run several times.
 
 ## Known limits
 
+- The modifiers of a binding do not apply to what `ydotool` types and clicks (`injected_group`, `use_keyboard_of` in `naitre.c`), but X11 windows probably still see them (not tested). Its device is recognized by name.
 - Terminal blocks: fixed 80x24, no mouse input for the program.
 - Copying from a prompt or terminal takes the whole text, no partial selection.
 - Previews of replaced windows are hidden while prompts are off.

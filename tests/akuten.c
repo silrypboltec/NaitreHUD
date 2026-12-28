@@ -1,5 +1,5 @@
-/* config.AKUTEN has to give the same Config as config.conf, and to have a name
- * for everything in it. Argument: the source directory. */
+/* config.AKUTEN has to have a name for everything that parse_config.h knows, and
+ * to give the right Config. Argument: the source directory. */
 #define main naitre_main
 #include "../src/naitre.c"
 #undef main
@@ -49,7 +49,6 @@ static char *slurp(const char *path) {
 static void begin(Config *c) {
 	set_value_default();
 	*c = config;
-	strcpy(c->keymode, "default");
 }
 
 static void akuten(Config *c, const char *text) {
@@ -58,44 +57,34 @@ static void akuten(Config *c, const char *text) {
 	assert(akuten_parse_file(c, path_of("t.AKUTEN")));
 }
 
-static void classic(Config *c, const char *text) {
-	put("t.conf", text);
-	begin(c);
-	parse_config_file(c, path_of("t.conf"));
-}
-
 static bool same_str(const char *a, const char *b) {
 	return a == b || (a && b && strcmp(a, b) == 0);
 }
 
-static bool same_action(FuncType f, const Arg *a, FuncType g, const Arg *b) {
-	/* "run" goes through the shell, "bind=...,spawn" does not */
-	f = f == spawn ? spawn_shell : f;
-	g = g == spawn ? spawn_shell : g;
-	return f == g && a->i == b->i && a->i2 == b->i2 && a->f == b->f &&
-		   a->ui == b->ui && a->ui2 == b->ui2 && same_str(a->v, b->v) &&
-		   same_str(a->v2, b->v2) && same_str(a->v3, b->v3);
+/* Whether a binding does "function,argument,...", in the internal names */
+static bool does(FuncType func, const Arg *a, const char *internal) {
+	char *copy = strdup(internal), *rest = copy, *args[6];
+	Arg b = {0};
+
+	for (int32_t i = 0; i < 6; i++) {
+		args[i] = rest ? rest : "0"; /* the last one takes all the rest */
+		if (rest && (rest = i < 5 ? strchr(rest, ',') : NULL))
+			*rest++ = '\0';
+	}
+	FuncType want = parse_func_name(args[0], &b, args[1], args[2], args[3],
+									args[4], args[5]);
+	free(copy);
+	return func && func == want && a->i == b.i && a->i2 == b.i2 &&
+		   a->f == b.f && a->ui == b.ui && a->ui2 == b.ui2 &&
+		   same_str(a->v, b.v) && same_str(a->v2, b.v2) &&
+		   same_str(a->v3, b.v3);
 }
 
-static bool same_key(const KeyBinding *a, const KeyBinding *b) {
-	return a->mod == b->mod &&
-		   xkb_keysym_to_lower(a->keysymcode.keysym) ==
-			   xkb_keysym_to_lower(b->keysymcode.keysym) &&
-		   a->isreleaseapply == b->isreleaseapply &&
-		   a->islockapply == b->islockapply &&
-		   a->ispassapply == b->ispassapply &&
-		   a->iscommonmode == b->iscommonmode &&
-		   a->isdefaultmode == b->isdefaultmode &&
-		   strcmp(a->mode, b->mode) == 0 &&
-		   same_action(a->func, &a->arg, b->func, &b->arg);
-}
-
-/* Every name config.conf knows has to be in one of the tables */
+/* Every name parse_config.h knows has to be in one of the tables */
 static void test_names(const char *source) {
 	static const char *syntax[] = {
-		"keymode", "tagrule", "devicerule", "layerrule", "windowrule",
-		"monitorrule", "env", "exec", "exec-once", "mousebind", "axisbind",
-		"switchbind", "gesturebind", "source", "id", "name", "layer_name",
+		"tagrule", "devicerule", "layerrule", "windowrule", "id", "name",
+		"layer_name",
 		"isprivate" /* the same as shield_when_capture */};
 	static const struct {
 		const AkutenName *names;
@@ -125,7 +114,7 @@ static void test_names(const char *source) {
 		for (size_t t = 0; !action && t < LENGTH(tables); t++)
 			for (size_t i = 0; i < tables[t].count; i++)
 				known |= strcmp(tables[t].names[i].classic, name) == 0;
-		CHECK(known, "%s %s of config.conf is missing in akuten.h",
+		CHECK(known, "%s %s is missing in akuten.h",
 			  action ? "action" : "option", name);
 	}
 	assert(found > 250);
@@ -179,8 +168,9 @@ static void test_options(void) {
 				 list ? "." : "=", o->name, in, list ? "." : "=");
 		akuten(&a, text);
 		CHECK(akuten_errors == 0, "%s", text);
-		snprintf(text, sizeof(text), "%s=%s\n", o->classic, out);
-		classic(&b, text);
+		begin(&b);
+		snprintf(text, sizeof(text), "%s", out); /* it may be changed */
+		parse_option(&b, (char *)o->classic, text);
 
 		/* what is behind a pointer first, then the rest */
 		CHECK(same_str(a.cursor_theme, b.cursor_theme), "%s", o->name);
@@ -205,7 +195,7 @@ static void test_options(void) {
 
 static void test_actions(void) {
 	static const char *pairs[][2] = {
-		{"run a, b | c", NULL}, /* longer than config.conf can have it */
+		{"run a, b | c", NULL}, /* the commas are not between arguments */
 		{"spawn foot -e x", "spawn,foot -e x"},
 		{"run on empty 3 foot -e x", "spawn_on_empty,foot -e x,3"},
 		{"close", "killclient"},
@@ -260,7 +250,7 @@ static void test_actions(void) {
 		{"mode resize", "setkeymode,resize"},
 		{"vt 3", "chvt,3"},
 	};
-	Config a, b;
+	Config a;
 	char text[512];
 
 	for (size_t i = 0; i < LENGTH(pairs); i++) {
@@ -272,22 +262,22 @@ static void test_actions(void) {
 			CHECK(same_str(a.key_bindings[0].arg.v, "a, b | c"), "%s", text);
 			continue;
 		}
-		snprintf(text, sizeof(text), "bind=SUPER,x,%s\n", pairs[i][1]);
-		classic(&b, text);
-		/* the value of setoption gets ",0" appended for missing arguments */
-		if (b.key_bindings_count == 1 && b.key_bindings[0].func == setoption) {
-			char *v = a.key_bindings[0].arg.v2, *w = b.key_bindings[0].arg.v2;
-			CHECK(strncmp(v, w, strlen(v)) == 0, "%s", text);
-			w[strlen(v)] = '\0';
+		const KeyBinding *k = &a.key_bindings[0];
+		if (k->func == setoption) { /* its value has no fixed end */
+			snprintf(text, sizeof(text), "setoption,%s,%s", (char *)k->arg.v,
+					 (char *)k->arg.v2);
+			CHECK(strcmp(text, pairs[i][1]) == 0, "%s is not %s", pairs[i][0],
+				  pairs[i][1]);
+			continue;
 		}
-		CHECK(b.key_bindings_count == 1 &&
-				  same_key(a.key_bindings, b.key_bindings),
+		CHECK(k->mod == WLR_MODIFIER_LOGO &&
+				  does(k->func, &k->arg, pairs[i][1]),
 			  "%s is not %s", pairs[i][0], pairs[i][1]);
 	}
 }
 
 static void test_bindings(void) {
-	Config a, b;
+	Config a;
 
 	begin(&a);
 	parse_option(&a, "accel_profile", (char[]){"flat,0,0,0"});
@@ -315,57 +305,83 @@ static void test_bindings(void) {
 			   "!:< i:reload\n four\n>:!\n"
 			   "!:=env.A_B=1,2=:!\n");
 	CHECK(akuten_errors == 0, "%d errors", akuten_errors);
-	classic(&b, "bind=Alt,Return,spawn,foot -e $SHELL footx\n"
-				"bindlr=NONE,XF86AudioMute,killclient\n"
-				"bind=SUPER+SHIFT,q,killclient\n"
-				"bindp=CTRL,code:24,killclient\n"
-				"binds=HYPER,space,killclient\n"
-				"bind=Alt,F1,view,4\nbind=Alt,F2,view,5\nbind=Alt,F3,view,6\n"
-				"keymode=resize\nbind=NONE,Escape,setkeymode,default\n"
-				"keymode=common\nbind=NONE,x,quit\n"
-				"mousebind=Alt,btn_left+btn_side,infinite_pan\n"
-				"mousebind=NONE,btn_middle,killclient\n"
-				"axisbind=SUPER,DOWN,killclient\n"
-				"gesturebind=SUPER,left,3,killclient\n"
-				"switchbind=fold,spawn,lock\nswitchbind=unfold,reload_config,0\n"
-				"exec-once=one foot, two\nexec-once=three\nexec=four\n"
-				"env=A_B,1,2\n");
-	CHECK(a.key_bindings_count == 10 && b.key_bindings_count == 10, "%d keys",
+
+	const uint32_t super = WLR_MODIFIER_LOGO, alt = WLR_MODIFIER_ALT;
+	const struct {
+		uint32_t mod;
+		xkb_keysym_t sym; /* or the code */
+		const char *mode, *does;
+		bool release, locked, pass, symbol;
+	} keys[] = {
+		{alt, XKB_KEY_Return, "default", "spawn_shell,foot -e $SHELL footx"},
+		{0, XKB_KEY_XF86AudioMute, "default", "killclient", .release = true,
+		 .locked = true},
+		{super | WLR_MODIFIER_SHIFT, XKB_KEY_q, "default", "killclient"},
+		{WLR_MODIFIER_CTRL, 24, "default", "killclient", .pass = true},
+		{WLR_MODIFIER_MOD3, XKB_KEY_space, "default", "killclient",
+		 .symbol = true},
+		{alt, XKB_KEY_F1, "default", "view,4"},
+		{alt, XKB_KEY_F2, "default", "view,5"},
+		{alt, XKB_KEY_F3, "default", "view,6"},
+		{0, XKB_KEY_Escape, "resize", "setkeymode,default"},
+		{0, XKB_KEY_x, "common", "quit"},
+	};
+	CHECK(a.key_bindings_count == LENGTH(keys), "%d keys",
 		  a.key_bindings_count);
-	for (int32_t i = 0; i < 10; i++) {
-		CHECK(same_key(&a.key_bindings[i], &b.key_bindings[i]), "key %d", i);
-		CHECK(memcmp(&a.key_bindings[i].keysymcode,
-					 &b.key_bindings[i].keysymcode, sizeof(KeySymCode)) == 0,
-			  "key code %d", i);
+	for (int32_t i = 0; i < a.key_bindings_count; i++) {
+		const KeyBinding *k = &a.key_bindings[i];
+		KeySymCode code;
+		if (keys[i].sym == 24) {
+			code = parse_key("code:24", false);
+		} else {
+			char name[64];
+			xkb_keysym_get_name(keys[i].sym, name, sizeof(name));
+			code = parse_key(name, keys[i].symbol);
+		}
+		CHECK(k->mod == keys[i].mod &&
+				  memcmp(&k->keysymcode, &code, sizeof(code)) == 0,
+			  "combination of key %d", i);
+		CHECK(k->isreleaseapply == keys[i].release &&
+				  k->islockapply == keys[i].locked &&
+				  k->ispassapply == keys[i].pass &&
+				  (k->keysymcode.type == KEY_TYPE_SYM) == keys[i].symbol,
+			  "flags of key %d", i);
+		CHECK(strcmp(k->mode, keys[i].mode) == 0 &&
+				  k->isdefaultmode == (strcmp(k->mode, "default") == 0) &&
+				  k->iscommonmode == (strcmp(k->mode, "common") == 0),
+			  "mode of key %d", i);
+		CHECK(does(k->func, &k->arg, keys[i].does), "action of key %d", i);
 	}
-	CHECK(a.mouse_bindings_count == 2 && b.mouse_bindings_count == 2, "mouse");
-	for (int32_t i = 0; i < 2; i++)
-		CHECK(a.mouse_bindings[i].button == b.mouse_bindings[i].button &&
-				  a.mouse_bindings[i].button2 == b.mouse_bindings[i].button2 &&
-				  a.mouse_bindings[i].mod == b.mouse_bindings[i].mod &&
-				  a.mouse_bindings[i].func == b.mouse_bindings[i].func,
-			  "mouse %d", i);
+	CHECK(a.mouse_bindings_count == 2 && a.mouse_bindings[0].mod == alt &&
+			  a.mouse_bindings[0].button == BTN_LEFT &&
+			  a.mouse_bindings[0].button2 == BTN_SIDE &&
+			  a.mouse_bindings[0].func == infinite_pan &&
+			  a.mouse_bindings[1].mod == 0 &&
+			  a.mouse_bindings[1].button == BTN_MIDDLE &&
+			  a.mouse_bindings[1].button2 == 0 &&
+			  a.mouse_bindings[1].func == killclient,
+		  "mouse");
 	CHECK(a.axis_bindings_count == 1 && a.axis_bindings[0].dir == DOWN &&
-			  a.axis_bindings[0].mod == b.axis_bindings[0].mod,
+			  a.axis_bindings[0].mod == super &&
+			  a.axis_bindings[0].func == killclient,
 		  "scroll");
-	CHECK(a.gesture_bindings_count == 1 && b.gesture_bindings_count == 1 &&
-			  memcmp(a.gesture_bindings, b.gesture_bindings,
-					 offsetof(GestureBinding, func)) == 0,
+	CHECK(a.gesture_bindings_count == 1 && a.gesture_bindings[0].mod == super &&
+			  a.gesture_bindings[0].fingers_count == 3 &&
+			  a.gesture_bindings[0].motion == LEFT &&
+			  a.gesture_bindings[0].func == killclient,
 		  "swipe");
-	CHECK(a.switch_bindings_count == 2 && b.switch_bindings_count == 2, "lid");
-	for (int32_t i = 0; i < 2; i++)
-		CHECK(a.switch_bindings[i].fold == b.switch_bindings[i].fold &&
-				  same_action(a.switch_bindings[i].func, &a.switch_bindings[i].arg,
-							  b.switch_bindings[i].func,
-							  &b.switch_bindings[i].arg),
-			  "lid %d", i);
+	CHECK(a.switch_bindings_count == 2 && a.switch_bindings[0].fold == FOLD &&
+			  does(a.switch_bindings[0].func, &a.switch_bindings[0].arg,
+				   "spawn_shell,lock") &&
+			  a.switch_bindings[1].fold == UNFOLD &&
+			  a.switch_bindings[1].func == reload_config,
+		  "lid");
 	CHECK(a.exec_once_count == 2 && a.exec_count == 1 &&
-			  same_str(a.exec_once[0], b.exec_once[0]) &&
-			  same_str(a.exec_once[1], b.exec_once[1]) &&
-			  same_str(a.exec[0], b.exec[0]),
+			  same_str(a.exec_once[0], "one foot, two") &&
+			  same_str(a.exec_once[1], "three") && same_str(a.exec[0], "four"),
 		  "commands");
-	CHECK(a.env_count == 1 && same_str(a.env[0]->type, b.env[0]->type) &&
-			  same_str(a.env[0]->value, b.env[0]->value),
+	CHECK(a.env_count == 1 && same_str(a.env[0]->type, "A_B") &&
+			  same_str(a.env[0]->value, "1,2"),
 		  "env");
 }
 
@@ -373,12 +389,7 @@ static void test_bindings(void) {
 static void test_keymap(void) {
 	Config a;
 
-	put("part.conf", "bind=SUPER+SHIFT,q,killclient\nbindr=NONE,F1,spawn,a -b, c\n"
-					 "bind=Alt,x,nonsense\nkeymode=resize\n"
-					 "bind=NONE,h,resizewin,-10,+0\n"
-					 "mousebind=Alt,btn_left+btn_right,infinite_pan\n"
-					 "gesturebind=SUPER,left,3,killclient\n");
-	akuten(&a, "!:.include=./part.conf.:!\n!:=term=foot=:!\n"
+	akuten(&a, "!:=term=foot=:!\n"
 			   "!:< apps:keys\n Alt + Return -> run $term\n"
 			   " Alt + 1..9 -> workspace 1..9\n Alt + y -> nonsense\n>:!\n"
 			   "!:< apps.more:keys\n Alt + z -> close\n>:!\n"
@@ -386,24 +397,15 @@ static void test_keymap(void) {
 			   "!:< r:windows\n app=x -> float\n>:!\n"
 			   "!:< w:scroll\n Alt + Up -> canvas zoom\n>:!\n");
 	char *text = cell_keymap_text(a.bind_list);
-	const char *want = "keys\n"
-					   "  SUPER + SHIFT + q         killclient\n"
-					   "  F1 (release)              spawn a -b, c\n\n"
-					   "keys (mode resize)\n"
-					   "  h                         resizewin -10,+0\n\n"
-					   "mouse\n"
-					   "  Alt + btn_left+btn_right  infinite_pan\n\n"
-					   "swipe\n"
-					   "  SUPER + 3 fingers left    killclient\n\n"
-					   "apps\n"
-					   "  Alt + Return              run foot\n"
-					   "  Alt + 1..9                workspace 1..9\n\n"
+	const char *want = "apps\n"
+					   "  Alt + Return  run foot\n"
+					   "  Alt + 1..9    workspace 1..9\n\n"
 					   "apps.more\n"
-					   "  Alt + z                   close\n\n"
+					   "  Alt + z       close\n\n"
 					   "m (mode resize)\n"
-					   "  h (release)               close\n\n"
+					   "  h (release)   close\n\n"
 					   "w (scroll)\n"
-					   "  Alt + Up                  canvas zoom";
+					   "  Alt + Up      canvas zoom";
 	CHECK(same_str(text, want), "keymap:\n%s", text);
 	free(text);
 	text = cell_keymap_text(NULL);
@@ -441,12 +443,13 @@ static void test_rules(void) {
 		   " DP-1 -> scale=2\n>:!\n"
 		   "!:=master.size=0.7=:!\n");
 	CHECK(akuten_errors == 0, "%d errors", akuten_errors);
-	classic(&b,
-			"windowrule=appid:mpv,title:^a=b$,isfloating:1,isnoborder:1,"
-			"offsetx:-10,width:800,focused_opacity:0.9,tags:3,monitor:DP-1,"
-			"isprivate:1,globalkeybinding:ctrl+alt-o,animation_type_open:zoom\n"
-			"monitorrule=eDP-1,0.6,2,tile,5,1.25,10,-20,1920,1080,59.9\n"
-			"tagrule=id:1,layout_name:grid,no_render_border:1\n");
+	begin(&b);
+	parse_option(
+		&b, "windowrule",
+		(char[]){"appid:mpv,title:^a=b$,isfloating:1,isnoborder:1,"
+				 "offsetx:-10,width:800,focused_opacity:0.9,tags:3,"
+				 "monitor:DP-1,isprivate:1,globalkeybinding:ctrl+alt-o,"
+				 "animation_type_open:zoom"});
 	CHECK(a.window_rules_count == 1 &&
 			  same_window_rule(a.window_rules[0], b.window_rules[0]),
 		  "window");
@@ -463,10 +466,12 @@ static void test_rules(void) {
 	CHECK(a.device_rules_count == 1 && a.device_rules[0].accel_profile == 1 &&
 			  a.device_rules[0].accel_speed == -0.5,
 		  "device");
-	ConfigMonitorRule m = a.monitor_rules[0], n = b.monitor_rules[0];
-	CHECK(same_str(m.name, n.name) && same_str(m.layout, n.layout), "monitor");
-	m.name = n.name, m.layout = n.layout;
-	CHECK(memcmp(&m, &n, sizeof(m)) == 0, "monitor");
+	const ConfigMonitorRule *m = &a.monitor_rules[0];
+	CHECK(same_str(m->name, "eDP-1") && same_str(m->layout, "tile") &&
+			  m->mfact == 0.6f && m->nmaster == 2 && m->rr == 5 &&
+			  m->scale == 1.25f && m->x == 10 && m->y == -20 &&
+			  m->width == 1920 && m->height == 1080 && m->refresh == 59.9f,
+		  "monitor");
 	CHECK(a.monitor_rules_count == 2 && a.monitor_rules[1].scale == 2 &&
 			  a.monitor_rules[1].width == 0 && a.monitor_rules[1].mfact == 0.7f,
 		  "monitor defaults");
@@ -490,12 +495,16 @@ static void test_text(void) {
 		  a.gappiv);
 
 	put("part.AKUTEN", "!:=gaps.inner.vertical=9=:!\n!:=mine=4=:!\n");
-	put("part.conf", "gappih=8\nborderpx=1\n");
-	akuten(&a, "!:.include=part.AKUTEN, ./part.conf.:!\n"
+	put("more.AKUTEN", "!:=gaps.inner.horizontal=8=:!\n!:=border.width=1=:!\n");
+	akuten(&a, "!:.include=part.AKUTEN, ./more.AKUTEN.:!\n"
 			   "!:=border.width=$mine=:!\n");
 	CHECK(akuten_errors == 0 && a.gappiv == 9 && a.gappih == 8 &&
 			  a.borderpx == 4,
 		  "include");
+	put("old.conf", "gappih=8\n");
+	int32_t before = config.gappih;
+	akuten(&a, "!:.include=old.conf.:!\n");
+	CHECK(akuten_errors == 1 && a.gappih == before, "a file of another kind");
 	akuten(&a, "!:=include=t.AKUTEN=:!\n!:=border.width=3=:!\n");
 	CHECK(akuten_errors > 0 && a.borderpx == 3, "a file including itself");
 }
@@ -636,53 +645,16 @@ static void test_mistakes(void) {
 		  "a later block replaces an earlier one");
 }
 
-/* The two files that come with NaitreHUD */
-static void test_examples(const char *source_dir) {
-	Config a, b;
+/* The file that comes with NaitreHUD */
+static void test_example(const char *source_dir) {
+	Config a;
 	char path[1024];
 
 	begin(&a);
 	snprintf(path, sizeof(path), "%s/config.AKUTEN", source_dir);
 	assert(akuten_parse_file(&a, path));
 	CHECK(akuten_errors == 0, "%d errors in config.AKUTEN", akuten_errors);
-	begin(&b);
-	snprintf(path, sizeof(path), "%s/config.conf", source_dir);
-	parse_config_file(&b, path);
-
-	for (int32_t i = 0; i < b.key_bindings_count; i++) {
-		const KeyBinding *k = &b.key_bindings[i];
-		bool found = k->keysymcode.keysym == XKB_KEY_NoSymbol;
-		for (int32_t j = 0; !found && j < a.key_bindings_count; j++)
-			found = same_key(&a.key_bindings[j], k);
-		CHECK(found, "config.AKUTEN lacks key binding %d of config.conf", i);
-	}
-	CHECK(a.mouse_bindings_count == b.mouse_bindings_count, "mouse");
-	CHECK(a.axis_bindings_count == b.axis_bindings_count, "scroll");
-	CHECK(a.env_count == b.env_count, "env");
-	CHECK(a.tag_rules_count == b.tag_rules_count, "workspaces");
-	CHECK(a.window_rules_count == b.window_rules_count, "windows");
-	CHECK(a.exec_count == b.exec_count, "reload");
-	CHECK(a.exec_once_count == b.exec_once_count, "startup");
-	for (int32_t i = 0; i < a.exec_once_count && i < b.exec_once_count; i++)
-		CHECK(same_str(a.exec_once[i], b.exec_once[i]), "startup %d", i);
-
-	/* the options: both through the clamping into the globals of preset.h */
-	Config *both[] = {&a, &b};
-	for (size_t i = 0; i < 2; i++) {
-		Config *c = both[i];
-		c->exec = c->exec_once = NULL;
-		c->tag_rules = NULL, c->layer_rules = NULL, c->window_rules = NULL;
-		c->key_bindings = NULL, c->mouse_bindings = NULL;
-		c->axis_bindings = NULL, c->env = NULL, c->bind_list = NULL;
-		c->scroller_proportion_preset = NULL, c->circle_layout = NULL;
-		c->key_bindings_count = c->layer_rules_count = 0;
-	}
-	const unsigned char *x = (void *)&a, *y = (void *)&b;
-	for (size_t i = 0; i < sizeof(a); i++)
-		if (x[i] != y[i]) {
-			CHECK(false, "options differ, first at byte %zu of Config", i);
-			break;
-		}
+	CHECK(a.key_bindings_count > 50, "%d keys", a.key_bindings_count);
 }
 
 /* AKUTEN.md: the examples have to work, the defaults to be right, and nothing
@@ -749,20 +721,32 @@ static void test_handbook(const char *source_dir) {
 	free(text);
 }
 
-/* When the file is used at all */
-static void test_switch(void) {
+/* Which files are used */
+static void test_files(void) {
 	Config a;
 
-	setenv("HOME", dir, 1);
-	begin(&a);
 	mkdir(path_of(".config"), 0700);
 	mkdir(path_of(".config/naitre"), 0700);
 	put(".config/naitre/config.AKUTEN", "!:=border.width=9=:!\n");
-	CHECK(!akuten_parse_config(&a), "used without akuma.enable");
-	put(".config/naitre/akuma.enable", "");
-	CHECK(akuten_parse_config(&a) && a.borderpx == 9, "not used");
-	unlink(path_of(".config/naitre/config.AKUTEN"));
-	CHECK(!akuten_parse_config(&a), "no fallback to config.conf");
+	begin(&a);
+	akuten_parse_config(&a);
+	CHECK(a.borderpx == 9, "config.AKUTEN");
+
+	put(".config/naitre/home-manager.AKUTEN",
+		"!:=border.width=8=:! !:=border.radius=8=:!\n"
+		"!:< home_manager_startup:startup\n one\n>:!\n");
+	begin(&a);
+	akuten_parse_config(&a);
+	CHECK(a.borderpx == 9 && a.border_radius == 8 && a.exec_once_count == 1,
+		  "home-manager.AKUTEN comes first");
+
+	put("other.AKUTEN", "!:=border.width=7=:!\n");
+	cli_config_path = path_of("other.AKUTEN");
+	begin(&a);
+	akuten_parse_config(&a);
+	CHECK(a.borderpx == 7 && a.exec_once_count == 0, "only the file of -c");
+	cli_config_path = NULL;
+	unlink(path_of(".config/naitre/home-manager.AKUTEN"));
 }
 
 /* Loading and reloading as naitre does it, with the leak check on */
@@ -815,9 +799,9 @@ int main(int argc, char **argv) {
 	test_text();
 	test_functions();
 	test_mistakes();
-	test_examples(argv[1]);
+	test_example(argv[1]);
 	test_handbook(argv[1]);
-	test_switch();
+	test_files();
 	if (__lsan_enable)
 		__lsan_enable();
 	test_reload(argv[1]);

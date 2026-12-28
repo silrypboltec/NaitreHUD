@@ -1,7 +1,7 @@
 # Cell commands from outside, and pictures of the whole screen.
 . "$(dirname "$0")/../lib.sh"
-start "bind=Alt,p,spawn,$OUT/build/hud-msg cell capture" \
-	"bind=Alt,o,spawn,$OUT/build/hud-msg cell capture(region)"
+start "$(block keys "Alt + p -> spawn $OUT/build/hud-msg cell capture" \
+	"Alt + o -> spawn $OUT/build/hud-msg cell capture(region)")"
 export NAITRE_INSTANCE_SIGNATURE=$TMP/naitre-$NAITRE.sock
 msg() { timeout 10 "$OUT/build/hud-msg" cell "$@" 2>&1; echo "=$?"; }
 size() { ffprobe -v error -show_entries stream=width,height -of csv=p=0 "$1"; }

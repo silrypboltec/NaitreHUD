@@ -1,6 +1,6 @@
 # zoom(...): scaling the contents of one window.
 . "$(dirname "$0")/../lib.sh"
-start cell_swallows_window=1
+start "!:=prompt.titlebar=on=:!"
 size() { rm -f "$TMP/size"; input a:t "t:stty size >$TMP/size" k:Return s:400 a:t s:200; cat "$TMP/size"; }
 term 'sleep 100'
 $FOOT sh >/dev/null 2>&1 & APPS="$APPS $!"; sleep .8

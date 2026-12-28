@@ -1,7 +1,7 @@
 # Replacing in the scroller layout, recover in fullscreen.
 LAYOUT=scroller
 . "$(dirname "$0")/../lib.sh"
-start cell_swallows_window=1
+start "!:=prompt.titlebar=on=:!"
 for n in one two three; do term "figlet $n; sleep 100"; done
 input a:t s:400; shot before
 input a:j s:400; cmd "launch(!(foot -c /dev/null sh -c 'figlet new; sleep 60'))"; sleep .9; shot replaced

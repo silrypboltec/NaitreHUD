@@ -1,10 +1,10 @@
-# config.AKUTEN: keys, options, modes, reloading, and falling back to config.conf.
-AKUTEN=1
+# config.AKUTEN: keys, options, modes, reloading, and what Home Manager adds.
 . "$(dirname "$0")/../lib.sh"
 F=$HOME/.config/naitre/config.AKUTEN
-echo "exec-once=echo from conf >> $TMP/once" >"$TMP/session.conf"
+mkdir -p "$HOME/.config/naitre"
+printf '%s\n' "!:=color.focused=#ffffff=:!" "$(block startup "echo once >> $TMP/hm")" \
+	"$(block reload "echo again >> $TMP/hm")" >"$HOME/.config/naitre/home-manager.AKUTEN"
 start "!:=color.focused=#112233=:!" \
-	"!:.include=$TMP/session.conf.:!" \
 	"!:=border.width=10=:! !:=gaps.outer.vertical=10=:!" "!:=out=$TMP/out=:!" \
 	"!:< a:startup" "  echo started, once >> \$out" ">:!" \
 	"!:< b:keys" \
@@ -22,7 +22,7 @@ start "!:=color.focused=#112233=:!" \
 last() { tail -n "${1:-1}" "$TMP/out"; }
 check "startup" "$(grep -c "started, once" "$TMP/out")" 1
 check "function at the start" "$(grep -c flagged "$TMP/out")" 1
-check "exec-once of an included .conf" "$(cat "$TMP/once")" "from conf"
+check "commands of Home Manager" "$(sort "$TMP/hm" | tr '\n' ' ')" "again once "
 term "sleep 100"
 check "border" "$(pixel 640 15)" 112233
 check "mistake with file and line" "$(grep -c 'config.AKUTEN:[0-9]*: unknown option mistake.here' "$OUT/$T.log")" 1
@@ -38,16 +38,9 @@ sed -i 's/#112233/#778899/' "$F"
 input a:r s:500
 check "reload" "$(pixel 640 15)" 778899
 check "startup only once" "$(grep -c started "$TMP/out")" 1
+# at the start, for the action set, and for reload
+check "commands of Home Manager on reload" "$(sort "$TMP/hm" | tr '\n' ' ')" "again again again once "
 check "function decides on reload" "$(grep -c flagged "$TMP/out")" 1
 check "output on reload" "$(grep -c 'function wide failed' "$OUT/$T.log")" 0
 input a:r s:300 a:r s:300
-
-# without the marker of Home Manager, config.conf counts
-{ cat "$TMP/naitre.conf"; printf "%s\n" focuscolor=0xabcdefff borderpx=10 gappov=10; echo "bind=Alt,r,reload_config"; } >"$HOME/.config/naitre/config.conf"
-rm "$HOME/.config/naitre/akuma.enable"
-input a:r s:500
-check "config.conf without akuma.enable" "$(pixel 640 15)" abcdef
-touch "$HOME/.config/naitre/akuma.enable"
-input a:r s:500
-check "and back" "$(pixel 640 15)" 778899
 finish

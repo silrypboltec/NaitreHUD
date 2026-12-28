@@ -1,5 +1,5 @@
 # The list of key bindings: opening, scrolling, closing, and who has the keys.
-AKUTEN=1 LAYOUT=infinite
+LAYOUT=infinite
 . "$(dirname "$0")/../lib.sh"
 start "!:=out=$TMP/out=:!" \
 	"!:< arranging:keys" "  Alt + Shift + i -> keymap" ">:!" \

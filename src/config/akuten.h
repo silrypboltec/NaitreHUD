@@ -1,6 +1,6 @@
 /*
- * config.AKUTEN, the second configuration format. The syntax is that of Akuma
- * Tenshi files:
+ * config.AKUTEN, the configuration format. The syntax is that of Akuma Tenshi
+ * files:
  *
  *   !:=border.width=2=:!               option, or a variable if without a dot
  *   !:.scroller.presets=0.5,0.8.:!     list
@@ -13,15 +13,15 @@
  *   !:=greet=:! or $greet              reference to any of these
  *   ;; comment, and everything else is prose
  *
- * This file only knows syntax and names. The values go into the same Config as
- * those of config.conf, by way of parse_option and parse_func_name. A new
- * option or action of config.conf needs a line in the tables below, which
+ * This file only knows syntax and names. The values go into Config by way of
+ * parse_option and parse_func_name, under the internal names that hud-msg uses
+ * as well. A new option or action needs a line in the tables below, which
  * tests/akuten.c checks.
  */
 
 typedef struct {
 	const char *name;	 /* in config.AKUTEN */
-	const char *classic; /* in config.conf */
+	const char *classic; /* for parse_option */
 	/* b: on or off, !: the same but reversed, i: number, f: fraction,
 	 * c: color, s: text, F: list of fractions, 4: list of four, L: layout,
 	 * w: workspace, k: key combination, or the possible words "a=0|b=1" */
@@ -363,11 +363,11 @@ static const AkutenAction akuten_actions[] = {
 	{"quit", "quit", ""},
 };
 
-enum { AkutenVar, AkutenList, AkutenFunction, AkutenBlock, AkutenConf };
+enum { AkutenVar, AkutenList, AkutenFunction, AkutenBlock };
 
 typedef struct {
 	int32_t type;
-	char *name;	 /* AkutenConf: the path */
+	char *name;
 	char *value; /* AkutenBlock and AkutenFunction: its lines */
 	char *kind;	 /* the same two: the word after ":" */
 	bool ran;
@@ -759,7 +759,7 @@ static void akuten_include(AkutenDoc *doc, const char *list, int32_t depth) {
 
 		size_t len = strlen(full);
 		if (len < 7 || strcasecmp(full + len - 7, ".akuten") != 0)
-			akuten_add(doc, AkutenConf, full, len, NULL, NULL);
+			akuten_error(doc, "%s is not an .AKUTEN file", full);
 		else if (depth >= 8)
 			akuten_error(doc, "too many files including each other: %s", p);
 		else if (!akuten_read(doc, full, depth + 1))
@@ -979,7 +979,7 @@ static bool akuten_key(const AkutenDoc *doc, const char *s, bool symbol,
 	return true;
 }
 
-/* A value as config.conf has it, or NULL after an error */
+/* A value as parse_option takes it, or NULL after an error */
 static char *akuten_value(const AkutenDoc *doc, const AkutenName *opt,
 						  const char *value) {
 	const char *type = opt->type;
@@ -1268,7 +1268,7 @@ static FuncType akuten_action(const AkutenDoc *doc, char *text, Arg *arg) {
 		values[1] = value;
 		missing = ""; /* parse_func_name joins all of them to one value */
 	} else if (strcmp(action->classic, "spawn_on_empty") == 0) {
-		/* the command comes last here, but first in config.conf */
+		/* the command comes last here, but first in Arg */
 		char *workspace = values[0];
 		values[0] = values[1];
 		values[1] = workspace;
@@ -1654,7 +1654,7 @@ static void akuten_block(AkutenDoc *doc, Config *config,
 						 const AkutenItem *item) {
 	const char *kind = item->kind;
 	bool known = strncmp(kind, "keys.", 5) == 0 && kind[5] &&
-				 strlen(kind + 5) < sizeof(config->keymode);
+				 strlen(kind + 5) < sizeof(keymode.mode);
 	bool commands = strcmp(kind, "startup") == 0 || strcmp(kind, "reload") == 0;
 	bool ranges = strncmp(kind, "keys", 4) == 0 || strcmp(kind, "workspaces") == 0;
 	/* akuten_action and akuten_command take care of the functions in these */
@@ -1753,7 +1753,7 @@ static void akuten_option(AkutenDoc *doc, Config *config,
 		env->value = strdup(value);
 		AKUTEN_APPEND(config->env, config->env_count, env);
 	} else if (!strchr(item->name, '.')) {
-		/* a variable, unless someone used the name from config.conf */
+		/* a variable, unless someone used the internal name */
 		for (size_t i = 0; i < LENGTH(akuten_options); i++)
 			if (strcmp(akuten_options[i].classic, item->name) == 0)
 				akuten_error(doc, "%s is called %s in this file", item->name,
@@ -1774,7 +1774,7 @@ static void akuten_option(AkutenDoc *doc, Config *config,
 /* A later definition replaces an earlier one */
 static const AkutenItem *akuten_replaced(const AkutenDoc *doc, int32_t i) {
 	const AkutenItem *it = &doc->items[i];
-	for (int32_t j = i + 1; it->type != AkutenConf && j < doc->count; j++)
+	for (int32_t j = i + 1; j < doc->count; j++)
 		if (doc->items[j].type == it->type &&
 			strcmp(doc->items[j].name, it->name) == 0)
 			return &doc->items[j];
@@ -1805,8 +1805,6 @@ static bool akuten_parse_file(Config *config, const char *path) {
 								 it->name, by->file, by->line);
 			} else if (blocks) {
 				akuten_block(&doc, config, it);
-			} else if (it->type == AkutenConf) {
-				parse_config_file(config, it->name);
 			} else {
 				akuten_option(&doc, config, it);
 			}
@@ -1817,20 +1815,27 @@ static bool akuten_parse_file(Config *config, const char *path) {
 	return true;
 }
 
-/* Whether config.AKUTEN was used. Home Manager creates the file akuma.enable
- * if wayland.windowManager.naitre.akuma.enable is set. */
-static bool akuten_parse_config(Config *config) {
+/* Reads the file given with -c. Without one, home-manager.AKUTEN, which the
+ * Home Manager module writes, and then config.AKUTEN. */
+static void akuten_parse_config(Config *config) {
 	const char *home = getenv("HOME");
-	char path[1024];
+	char path[1024] = "";
 
-	if (!home)
-		return false;
-	snprintf(path, sizeof(path), "%s/.config/naitre/akuma.enable", home);
-	if (access(path, F_OK) != 0)
-		return false;
-	snprintf(path, sizeof(path), "%s/.config/naitre/config.AKUTEN", home);
-	if (akuten_parse_file(config, path))
-		return true;
-	config_error("cannot read %s, using config.conf", path);
-	return false;
+	if (cli_config_path) {
+		snprintf(path, sizeof(path), "%s", cli_config_path);
+	} else {
+		if (home) {
+			snprintf(path, sizeof(path),
+					 "%s/.config/naitre/home-manager.AKUTEN", home);
+			if (access(path, F_OK) == 0 && !akuten_parse_file(config, path))
+				config_error("cannot read %s: %s", path, strerror(errno));
+			snprintf(path, sizeof(path), "%s/.config/naitre/config.AKUTEN",
+					 home);
+		}
+		if (access(path, F_OK) != 0)
+			snprintf(path, sizeof(path), "%s/naitre/config.AKUTEN",
+					 SYSCONFDIR);
+	}
+	if (!akuten_parse_file(config, path))
+		config_error("cannot read %s: %s", path, strerror(errno));
 }

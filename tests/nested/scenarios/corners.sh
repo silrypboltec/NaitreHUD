@@ -7,8 +7,9 @@ ends() { # <x> <y> <width> <height>: the colors in the corners of this box
 	pixel "$1" $(($2 + $4 - 1)); pixel $(($1 + $3 - 1)) $(($2 + $4 - 1))
 }
 BG=9a9a609a9a609a9a609a9a60
-start border_radius=24 borderpx=4 mousebind=ALT,btn_left,moveresize,curmove \
-	windowrule=isfloating:1,width:400,height:300,offsetx:0,offsety:0,appid:foot
+start "!:=border.radius=24=:!" "!:=border.width=4=:!" \
+	"$(block mouse "Alt + Left -> drag move")" \
+	"$(block windows "app=foot -> float, width=400, height=300, x=0, y=0")"
 term "$WIN"; shot still
 check "still" "$(ends 440 210 400 300)" $BG
 input move 640 360 m:8 down move 650 365 move 700 400 move 790 460 s:200

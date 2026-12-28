@@ -179,7 +179,7 @@ enum {
 #endif
 enum { UP, DOWN, LEFT, RIGHT, UNDIR }; /* smartmovewin */
 enum { NONE, OPEN, MOVE, CLOSE, TAG, FOCUS, OPAFADEIN, OPAFADEOUT };
-enum { UNFOLD, FOLD, INVALIDFOLD };
+enum { UNFOLD, FOLD };
 enum { PREV, NEXT };
 enum { STATE_UNSPECIFIED = 0, STATE_ENABLED, STATE_DISABLED };
 
@@ -601,6 +601,9 @@ static void commitnotify(struct wl_listener *listener, void *data);
 static void createdecoration(struct wl_listener *listener, void *data);
 static void createidleinhibitor(struct wl_listener *listener, void *data);
 static void createkeyboard(struct wlr_keyboard *keyboard);
+static KeyboardGroup *createkeyboardgroup(void);
+static struct wlr_keyboard *
+use_keyboard_of(const struct wlr_input_device *pointer);
 static void requestmonstate(struct wl_listener *listener, void *data);
 static void createlayersurface(struct wl_listener *listener, void *data);
 static void createlocksurface(struct wl_listener *listener, void *data);
@@ -884,6 +887,7 @@ static struct wlr_pointer_constraint_v1 *active_constraint;
 
 static struct wlr_seat *seat;
 static KeyboardGroup *kb_group;
+static KeyboardGroup *injected_group; /* of ydotool, NULL until it is there */
 static struct wl_list inputdevices;
 static struct wl_list keyboard_shortcut_inhibitors;
 static uint32_t cursor_mode;
@@ -1750,7 +1754,7 @@ axisnotify(struct wl_listener *listener, void *data) {
 		return;
 	}
 
-	hard_keyboard = &kb_group->wlr_group->keyboard;
+	hard_keyboard = use_keyboard_of(&event->pointer->base);
 	hard_mods = hard_keyboard ? wlr_keyboard_get_modifiers(hard_keyboard) : 0;
 
 	keyboard = wlr_seat_get_keyboard(seat);
@@ -2065,6 +2069,8 @@ buttonpress(struct wl_listener *listener, void *data) {
 		return;
 	}
 
+	hard_keyboard = use_keyboard_of(&event->pointer->base);
+
 	if (cell_grabbed_button(event))
 		return;
 
@@ -2098,7 +2104,6 @@ buttonpress(struct wl_listener *listener, void *data) {
 
 		// 当鼠标焦点在layer上的时候，不检测虚拟键盘的mod状态，
 		// 避免layer虚拟键盘锁死mod按键状态
-		hard_keyboard = &kb_group->wlr_group->keyboard;
 		hard_mods =
 			hard_keyboard ? wlr_keyboard_get_modifiers(hard_keyboard) : 0;
 
@@ -2281,6 +2286,8 @@ void cleanup(void) {
 	wlr_xcursor_manager_destroy(cursor_mgr);
 
 	destroykeyboardgroup(&kb_group->destroy, NULL);
+	if (injected_group)
+		destroykeyboardgroup(&injected_group->destroy, NULL);
 
 	/* If it's not destroyed manually it will cause a use-after-free of
 	 * wlr_seat. Destroy it until it's fixed in the wlroots side */
@@ -2672,6 +2679,31 @@ void createidleinhibitor(struct wl_listener *listener, void *data) {
 	checkidleinhibitor(NULL);
 }
 
+/* The device of ydotool. Its keys and clicks come from a program, often one that
+ * a key binding started, so the modifiers of that binding, which are still held
+ * down, must not apply to them. */
+static bool is_injected(const struct wlr_input_device *device) {
+	return device->name && strcmp(device->name, "ydotoold virtual device") == 0;
+}
+
+/* The keyboard whose modifiers count for the events of a pointer. Clients are
+ * told about them too. */
+static struct wlr_keyboard *
+use_keyboard_of(const struct wlr_input_device *pointer) {
+	struct wlr_keyboard *hard = &kb_group->wlr_group->keyboard;
+
+	if (!injected_group)
+		return hard;
+	struct wlr_keyboard *injected = &injected_group->wlr_group->keyboard;
+	if (is_injected(pointer)) {
+		wlr_seat_set_keyboard(seat, injected);
+		return injected;
+	}
+	if (wlr_seat_get_keyboard(seat) == injected)
+		wlr_seat_set_keyboard(seat, hard);
+	return hard;
+}
+
 void createkeyboard(struct wlr_keyboard *keyboard) {
 
 	struct libinput_device *device = NULL;
@@ -2697,7 +2729,17 @@ void createkeyboard(struct wlr_keyboard *keyboard) {
 	wlr_keyboard_notify_modifiers(keyboard, 0, 0, locked_mods, 0);
 
 	/* Add the new keyboard to the group */
-	wlr_keyboard_group_add_keyboard(kb_group->wlr_group, keyboard);
+	KeyboardGroup *group = kb_group;
+	if (is_injected(&keyboard->base)) {
+		if (!injected_group) {
+			injected_group = createkeyboardgroup();
+			wl_list_init(&injected_group->destroy.link);
+			wlr_seat_set_keyboard(seat, &kb_group->wlr_group->keyboard);
+		}
+		group = injected_group;
+		wlr_keyboard_set_keymap(&group->wlr_group->keyboard, keyboard->keymap);
+	}
+	wlr_keyboard_group_add_keyboard(group->wlr_group, keyboard);
 }
 
 KeyboardGroup *createkeyboardgroup(void) {
@@ -3602,7 +3644,7 @@ void inputdevice(struct wl_listener *listener, void *data) {
 	 */
 	/* TODO do we actually require a cursor? */
 	caps = WL_SEAT_CAPABILITY_POINTER;
-	if (!wl_list_empty(&kb_group->wlr_group->devices))
+	if (!wl_list_empty(&kb_group->wlr_group->devices) || injected_group)
 		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
 	wlr_seat_set_capabilities(seat, caps);
 }

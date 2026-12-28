@@ -56,77 +56,37 @@ Add the following to your `flake.nix`:
 
 Configure NaitreHUD in your home-managers `home.nix` file (or wherever else you configure home-manager modules, options, and desktops):
 ```nix
-{ inputs, pkgs, ... }:
-let
-  sessionVars = builtins.concatStringsSep " " [
-    "PATH" "WAYLAND_DISPLAY" "DISPLAY" "XDG_CURRENT_DESKTOP" "XDG_SESSION_TYPE" "XDG_SESSION_DESKTOP"
-    "MANGO_INSTANCE_SIGNATURE" "NAITRE_INSTANCE_SIGNATURE"
-    "QT_QPA_PLATFORM" "QT_QPA_PLATFORMTHEME" "QT_WAYLAND_DISABLE_WINDOWDECORATION" "GDK_BACKEND"
-    "MOZ_ENABLE_WAYLAND" "NIXOS_OZONE_WL" "ELECTRON_OZONE_PLATFORM_HINT" "OZONE_PLATFORM"
-    "SDL_VIDEODRIVER" "_JAVA_AWT_WM_NONREPARENTING" "WINDOW_MANAGER"
-  ];
-  sessionBootstrap = pkgs.writeShellScript "naitre-session-bootstrap" ''
-    exec > >(${pkgs.systemd}/bin/systemd-cat -t naitre-session) 2>&1
-    set -x
-    ${pkgs.dbus}/bin/dbus-update-activation-environment --systemd ${sessionVars}
-    ${pkgs.systemd}/bin/systemctl --user import-environment ${sessionVars}
-    ${pkgs.systemd}/bin/systemctl --user start naitre-session.target
-  '';
-in
 {
-  xdg.configFile."naitre/session.conf".text = ''
-    exec-once=${sessionBootstrap}
-    exec-once=nixmacs-wayland --fg-daemon
-    exec-once=wl-paste --watch cliphist store
-    exec-once=dex --autostart environment naitre
-    exec-once=gammastep -l 52.520008:13.404954 -t 4000:4000
-    exec-once=sway-audio-idle-inhibit
-    exec=xwayland-satellite :0
-  '';
   wayland.windowManager.naitre = {
     enable = true;
-    akuma.enable = true;
-    systemd = {
-      enable = true;
-      variables = [
-        "PATH"
-        "WAYLAND_DISPLAY"
-        "DISPLAY"
-        "XDG_CURRENT_DESKTOP"
-        "XDG_SESSION_TYPE"
-        "XDG_SESSION_DESKTOP"
-        "MANGO_INSTANCE_SIGNATURE"
-        "NAITRE_INSTANCE_SIGNATURE"
-        "QT_QPA_PLATFORM"
-        "QT_QPA_PLATFORMTHEME"
-        "QT_WAYLAND_DISABLE_WINDOWDECORATION"
-        "GDK_BACKEND"
-        "MOZ_ENABLE_WAYLAND"
-        "NIXOS_OZONE_WL"
-        "ELECTRON_OZONE_PLATFORM_HINT"
-        "OZONE_PLATFORM"
-        "SDL_VIDEODRIVER"
-        "_JAVA_AWT_WM_NONREPARENTING"
-        "WINDOW_MANAGER"
-        "XCURSOR_THEME"
-        "XCURSOR_SIZE"
-      ];
-    };
-    modularize = {
-      enable = true;
-      additional = "source=~/.config/naitre/session.conf";
-    };
-    scripts = {
-      exit.enable = false;
-      pavucontrol = {
-        enable = false;
-        keybind = "SUPER,a";
-      };
-      vicinaeDmenuRun.enable = false;
-    };
+
+    # Commands to run once, when NaitreHUD starts
+    startup = [
+      "wl-paste --watch cliphist store"
+      "dex --autostart environment naitre"
+    ];
+    # Commands to run at the start, and again after every reload
+    reload = [
+      "xwayland-satellite :0"
+    ];
+
+    # Optional. Without it, write ~/.config/naitre/config.AKUTEN yourself.
+    settings = builtins.readFile ./config.AKUTEN;
   };
 }
 ```
+The session is set up without any further options: at every start, NaitreHUD hands its environment variables to systemd and D-Bus and starts `naitre-session.target`, and with it `graphical-session.target`. `journalctl --user -t naitre-session` shows the output of this. To change it:
+
+| Option | Default |
+|---|---|
+| `systemd.enable` | `true` |
+| `systemd.variables` | The variables to hand over: `PATH`, `WAYLAND_DISPLAY`, `DISPLAY`, those of Qt, GTK, Electron and others |
+| `systemd.extraCommands` | The commands that run after that, which start `naitre-session.target` |
+| `systemd.xdgAutostart` | `false`. Whether systemd starts the programs in `~/.config/autostart` |
+
+These options, `startup` and `reload` end up in `~/.config/naitre/home-manager.AKUTEN`, which NaitreHUD reads by itself before `config.AKUTEN`.
+
+**Coming from an older version:** `config.conf` is not read anymore, [the handbook](AKUTEN.md#coming-from-configconf) has the new name of everything in it. The options `akuma`, `modularize`, `scripts` and `autostart_sh` are gone. `akuma.settings` is now `settings`, and the `exec-once=` and `exec=` lines belong in `startup` and `reload`.
 </details>
 
 <details>
@@ -145,16 +105,18 @@ If you've installed all the necessary dependencies (See Nix Files for Dependency
 
 https://github.com/user-attachments/assets/bdb1e069-e455-42b9-9dd2-b38dd7a55905
 
-This build of MangoWC supports *vertical stacking* within the *scroller* layout, similar to how the Niri Wayland Compositor and Window Manager works. This means by binding the following actions in your `~/.config/naitre/config.conf`:
+This build of MangoWC supports *vertical stacking* within the *scroller* layout, similar to how the Niri Wayland Compositor and Window Manager works. This means by binding the following actions in your `~/.config/naitre/config.AKUTEN`:
 ```
-bind=Alt,comma,scroller_stack_left
-bind=Alt,period,scroller_stack_right
+!:< stacking:keys
+  Alt + comma  -> stack left
+  Alt + period -> stack right
+>:!
 ```
-You can automatically split/resize the window to the left (or right) of the currently selected window, and then move/tile the currently selected window below the window to its left (or right) via the `scroller_stack_left` (or `*_right`) option. Removing a window from a stack is triggered by invoking the action to stack in the opposite direction.
+You can automatically split/resize the window to the left (or right) of the currently selected window, and then move/tile the currently selected window below the window to its left (or right) via the `stack left` (or `stack right`) action. Removing a window from a stack is triggered by invoking the action to stack in the opposite direction.
 
 ### Action Breakdown
-1. `scroller_stack_left` - Enter new stack (or exit existing stack) with existing window to the left.
-2. `scroller_stack_right` - Enter new stack (or exit existing stack) with existing window to the right.
+1. `stack left` - Enter new stack (or exit existing stack) with existing window to the left.
+2. `stack right` - Enter new stack (or exit existing stack) with existing window to the right.
 
 ## Infinite Layout
 
@@ -164,46 +126,58 @@ Similar to what the [hevel](https://git.sr.ht/~dlm/hevel/) Wayland Window Manage
 
 To use the layout simple choose a workspace to turn into an *"infinite"* workspace, like so:
 ```
-tagrule=id:3,layout_name:infinite
+!:< layouts:workspaces
+  3 -> layout=infinite
+>:!
 ```
 
 And then configure the necessary keybinds:
 ```
-axisbind=Alt,UP,infinite_pan
-axisbind=Alt,UP,infinite_zoom
-mousebind=Alt,btn_left+btn_right,infinite_pan
-bind=Alt,c,infinite_center
-bind=Alt+Shift,c,infinite_call_window
-bind=Alt+Shift,z,infinite_zoom_reset
-bind=Alt,m,infinimap
+!:< canvas_wheel:scroll
+  Alt + Up -> canvas pan
+  Alt + Up -> canvas zoom
+>:!
+
+!:< canvas_buttons:mouse
+  Alt + Left + Right -> canvas pan
+>:!
+
+!:< canvas:keys
+  Alt + c         -> canvas center
+  Alt + Shift + c -> canvas call window
+  Alt + Shift + z -> canvas zoom reset
+  Alt + m         -> toggle minimap
+>:!
 ```
 
 ### Action Breakdown
-1. `infinite_pan` - Pan the canvas.
-   - `axisbind`: modifier + two-finger touchpad scroll. The direction field is ignored. A mouse wheel pans too, unless `infinite_zoom` has the same modifier.
-   - `mousebind`: hold the button or buttons and move the mouse.
-2. `infinite_zoom` - Zoom the canvas (0.1x to 4x) around the cursor.
-   - `axisbind`: modifier + two-finger pinch, or modifier + mouse wheel. The direction field is ignored.
-   - `mousebind` or `bind`: zoom by the given number of 10% steps, e.g. `mousebind=Alt,btn_extra,infinite_zoom,+1` and `mousebind=Alt,btn_side,infinite_zoom,-1`.
-3. `infinite_center` - Move and center the users desktop view on the currently selected window.
-4. `infinite_call_window` - Move the focused window to the center of the current view. New windows on an infinite workspace also spawn at the view center.
-5. `infinite_zoom_reset` - Set the zoom back to 1x. The center of the view stays where it is.
-6. `infinimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
+1. `canvas pan` - Pan the canvas.
+   - `scroll`: modifier + two-finger touchpad scroll. The direction is ignored. A mouse wheel pans too, unless `canvas zoom` has the same modifier.
+   - `mouse`: hold the button or buttons and move the mouse.
+2. `canvas zoom` - Zoom the canvas (0.1x to 4x) around the cursor.
+   - `scroll`: modifier + two-finger pinch, or modifier + mouse wheel. The direction is ignored.
+   - `mouse` or `keys`: zoom by the given number of 10% steps, e.g. `Alt + Extra -> canvas zoom 1` and `Alt + Side -> canvas zoom -1`.
+3. `canvas center` - Move and center the users desktop view on the currently selected window.
+4. `canvas call window` - Move the focused window to the center of the current view. New windows on an infinite workspace also spawn at the view center.
+5. `canvas zoom reset` - Set the zoom back to 1x. The center of the view stays where it is.
+6. `toggle minimap` - Toggle a translucent minimap (bottom-right) of all windows on the canvas, with an outline of the current view.
 
-Two buttons joined with `+` in a `mousebind` have to be held together, in either order. This works for every action and goes before the bindings of the single buttons. `infinite_pan` also undoes what the first button did to a window, so it can share its buttons with `moveresize`. On workspaces with another layout, mouse buttons bound to `infinite_pan` or `infinite_zoom` keep their other uses.
+Two buttons joined with `+` in a `mouse` block have to be held together, in either order. This works for every action and goes before the bindings of the single buttons. `canvas pan` also undoes what the first button did to a window, so it can share its buttons with `drag move`. On workspaces with another layout, mouse buttons bound to `canvas pan` or `canvas zoom` keep their other uses.
 
 ## Cell Prompts
 
 Inspired by [Pipeworld](https://arcan-fe.com/2021/04/12/introducing-pipeworld/) for Arcan, every window can show a small numbered command prompt in its top-left corner, such as `brave[1]:` or `kitty[4]:`. Toggle the prompts on or off with:
 ```
-bind=Alt,t,toggle_cell_prompt
+!:< prompts:keys
+  Alt + t -> toggle prompts
+>:!
 ```
 
-While the prompts are visible, the keyboard goes to the prompt of the focused window. Click into a window (or press `Escape` in an empty prompt) to type into the window itself, and click a prompt to use it again. The colors follow `focuscolor` and `bordercolor`. Windows are numbered in the order they were opened, across all workspaces, and closing one closes the gap in the numbering.
+While the prompts are visible, the keyboard goes to the prompt of the focused window. Click into a window (or press `Escape` in an empty prompt) to type into the window itself, and click a prompt to use it again. The colors follow `color.focused` and `color.border`. Windows are numbered in the order they were opened, across all workspaces, and closing one closes the gap in the numbering.
 
 By default the prompt floats over the contents of the window. With
 ```
-cell_swallows_window=1
+!:=prompt.titlebar=on=:!
 ```
 it becomes the title bar instead: part of the window's border, above the contents. In fullscreen there is no title bar, and the prompt only shows up while you type in it.
 
@@ -249,8 +223,10 @@ hud-msg cell 'read(2, region)' > text.txt
 ```
 This also works for key bindings:
 ```
-bind=NONE,Print,spawn,hud-msg cell capture
-bind=SHIFT,Print,spawn,hud-msg cell capture(region)
+!:< screenshots:keys
+  Print         -> run hud-msg cell capture
+  Shift + Print -> run hud-msg cell 'capture(region)'
+>:!
 ```
 
 ### Launching Inside a Cell
@@ -260,7 +236,9 @@ bind=SHIFT,Print,spawn,hud-msg cell capture(region)
 
 ### Prompts Without a Window
 ```
-bind=Alt,n,new_cell_prompt
+!:< more_prompts:keys
+  Alt + n -> new prompt
+>:!
 ```
 This opens a prompt of its own, whether or not the other prompts are visible. It has a number and takes all commands, e.g. to launch applications. Drag its title to move it, and close it with `exit`.
 
@@ -273,9 +251,11 @@ Right-click an output box to turn it into a block: a small window of its own, wi
 
 ### Key Bindings at a Glance
 ```
-bind=Alt+Shift,i,keymap
+!:< help:keys
+  Alt + Shift + i -> keymap
+>:!
 ```
-This opens a block that lists all your key, mouse, scroll and swipe bindings, by the names of their blocks in `config.AKUTEN`, or as written in `config.conf`. Press the keys again to close it, or `Escape` while it is focused.
+This opens a block that lists all your key, mouse, scroll and swipe bindings, by the names of their blocks in `config.AKUTEN`. Press the keys again to close it, or `Escape` while it is focused.
 - Scroll with the mouse wheel, `Up`/`Down`, `Page Up`/`Page Down`, `Home` and `End`.
 - It shows the bindings that are in use. After editing the configuration, reload it and open the list again.
 
@@ -292,54 +272,56 @@ type(3, string(Result: ), stdin)
 
 https://github.com/user-attachments/assets/9f73f566-383e-4abf-b47f-82aa09d031f9
 
-Modeled on Mango's feature of the name **Shield** (`shield_when_capture`), also available as a config alias, all though `isprivate` is the preferred/intended option. A window rule can cover a window with an opaque black rect whenever a capture client is active:
+Modeled on Mango's feature of the name **Shield** (`shield_when_capture`). A window rule can cover a window with an opaque black rect whenever a capture client is active:
 ```
-windowrule=appid:org.kde.dolphin,isprivate:1
-# or alternatively using 'shield_when_capture':
-# windowrule=appid:org.kde.dolphin,shield_when_capture:1
+!:< hidden:windows
+  app=org.kde.dolphin -> private
+>:!
 ```
 
 ### Screenshots
 Matching windows work and appear as expected on your screen, until a screenshot tool tries to capture them, or a screen capture of any sort is initiated/resolved, in which case the window(s) will appear entirely blacked out.
 
 ### Screenshares
-While a screenshare is running, matching windows are black, **on your screen too**, because the shield is part of the scene that gets captured. It is removed again when the screenshare ends. Active captures are detected by counting live `ext-image-copy-capture` sessions, `wlr-screencopy` frames and `wlr-export-dmabuf` frames. Not covered: popups of shielded windows, and layer-shell surfaces (no layerrule yet).
+While a screenshare is running, matching windows are black, **on your screen too**, because the shield is part of the scene that gets captured. It is removed again when the screenshare ends. Active captures are detected by counting live `ext-image-copy-capture` sessions, `wlr-screencopy` frames and `wlr-export-dmabuf` frames. Not covered: popups of shielded windows, and layer-shell surfaces (no rule for `layers` yet).
 
 ## Stacker Looping
-In your `~/.config/naitre/config.conf`, there is now a new option called `stacker_loop` that can be set to either `1` (true/enable) or `0` (false/disable), which looks like this:
+In your `~/.config/naitre/config.AKUTEN`, there is an option called `scroller.stack.loop`:
 ```
-stacker_loop=1
+!:=scroller.stack.loop=on=:!
 ```
-This option, when enabled, allows you to, when invoking either `scroller_stack_left` with no window left of the currently selected one or vice versa for `scroller_stack_right`, to loop around all windows to the other end and create a stack there.
+This option, when enabled, allows you to, when invoking either `stack left` with no window left of the currently selected one or vice versa for `stack right`, to loop around all windows to the other end and create a stack there.
 
-So invoking `scoller_stack_left` on the selected leftmost window on your desktop, while `stacker_loop=1` is in your config, will move the window all the way to the right of all present windows, and create a new stack with the last window present all the way to the right.
+So invoking `stack left` on the selected leftmost window on your desktop, while this option is on, will move the window all the way to the right of all present windows, and create a new stack with the last window present all the way to the right.
 
 ## Pointer Speed per Device
-`accel_profile` (`flat` or `adaptive`) and `accel_speed` (`-1.0` to `1.0`) in your `~/.config/naitre/config.conf` apply to all pointer devices. A `devicerule` replaces them for a single one:
+`pointer.accel` (`flat` or `adaptive`) and `pointer.speed` (`-1.0` to `1.0`) in your `~/.config/naitre/config.AKUTEN` apply to all pointer devices. A line in a `devices` block replaces them for a single one:
 ```
-accel_profile=flat
-accel_speed=0
-devicerule=name:Synaptics TM2722-001,accel_profile:adaptive,accel_speed:0.3
-devicerule=name:TPPS/2 IBM TrackPoint,accel_speed:-0.4
-devicerule=name:MX Master,accel_profile:flat,accel_speed:-0.8
+!:=pointer.accel=flat=:!
+!:=pointer.speed=0=:!
+
+!:< pointers:devices
+  Synaptics TM2722-001  -> accel=adaptive, speed=0.3
+  TPPS/2 IBM TrackPoint -> speed=-0.4
+  MX Master             -> accel=flat, speed=-0.8
+>:!
 ```
-- `name` is the device name shown by `sudo libinput list-devices`, or a part of it. It is a case-sensitive regular expression, as in `windowrule`: put a `\` before characters such as `(` or `+`, and write `.` in place of a comma.
-- An option missing from the rule keeps its global value. If several rules match a device, the last one wins.
-- Rules also apply to devices connected later, and `reload_config` applies changes right away.
+- Left of the arrow is the device name shown by `sudo libinput list-devices`, or a part of it. It is a case-sensitive regular expression, as for `windows`: put a `\` before characters such as `(` or `+`, and write `.` in place of a comma.
+- A setting missing from the line keeps its global value. If several lines match a device, the last one wins.
+- They also apply to devices connected later, and `reload` applies changes right away.
 
 ## HDR
 > Experimental, and not yet confirmed on a real HDR monitor.
 
-Turn it on in your `~/.config/naitre/config.conf`, then log out and in again (reloading is not enough):
+Turn it on in your `~/.config/naitre/config.AKUTEN`, then log out and in again (reloading is not enough):
 ```
-hdr=1
+!:=system.hdr=on=:!
 ```
-In `config.AKUTEN` it is `!:=system.hdr=on=:!`.
 
-The library that draws NaitreHUD's effects (scenefx) cannot output HDR. With `hdr=1`, `naitre` therefore starts `naitre-hdr`, a second build that is installed along with it and draws with Vulkan instead. Without `hdr=1` nothing changes.
+The library that draws NaitreHUD's effects (scenefx) cannot output HDR. With this option, `naitre` therefore starts `naitre-hdr`, a second build that is installed along with it and draws with Vulkan instead. Without it nothing changes.
 
 - **Monitors that support HDR** (BT.2020 colors and PQ) are switched to it with 10 bits per color. All others stay as they are, and normal windows keep their normal colors.
-- **Not available with `hdr=1`**, on any monitor: blur, shadows, and the cell command `filter` for windows. Rounded corners, transparency and animations work, but transparent windows look a little lighter.
+- **Not available with HDR on**, on any monitor: blur, shadows, and the cell command `filter` for windows. Rounded corners, transparency and animations work, but transparent windows look a little lighter.
 - **Without a usable Vulkan driver** NaitreHUD starts as usual, without HDR.
 - **Screenshots** of an HDR monitor can have wrong colors, because most tools do not know about HDR.
 - Programs have to support HDR themselves, for example `mpv --vo=gpu-next --target-colorspace-hint`.
@@ -371,17 +353,7 @@ $ hud-msg get all-layers
 ```
 
 ## Akuma Tenshi Configuration
-> Experimental. `config.conf` keeps working exactly as before.
-
-NaitreHUD can read a second configuration format, written like an Akuma Tenshi (`.AKUTEN`) document. Turn it on in Home Manager:
-```nix
-wayland.windowManager.naitre.akuma = {
-  enable = true;
-  # Optional. Without it, write ~/.config/naitre/config.AKUTEN yourself.
-  settings = builtins.readFile ./config.AKUTEN;
-};
-```
-`~/.config/naitre/config.AKUTEN` is then read instead of `config.conf`. If it cannot be read, `config.conf` is used. `naitre -c FILE` always expects the `config.conf` format. [`config.AKUTEN`](config.AKUTEN) in this repository has the same settings as the default `config.conf` and is a good file to start from.
+NaitreHUD is configured in `~/.config/naitre/config.AKUTEN`, a file written like an Akuma Tenshi (`.AKUTEN`) document. If it does not exist, `/etc/naitre/config.AKUTEN` is read. `naitre -c FILE` reads another file instead. [`config.AKUTEN`](config.AKUTEN) in this repository is the default configuration and a good file to start from.
 
 ```
 ;; AKUTEN 1
@@ -406,7 +378,7 @@ Text like this is ignored, so you can take notes. These are settings:
 >:!
 ```
 
-**[The config.AKUTEN Handbook](AKUTEN.md)** explains the format step by step and lists every block, action and option with its default, along with the old names from `config.conf`.
+**[The config.AKUTEN Handbook](AKUTEN.md)** explains the format step by step and lists every block, action and option with its default, along with the names they had in the `config.conf` of older versions.
 
 # Credits
 Originally, this was a fork of the [MangoWC](https://github.com/mangowm/mango) Wayland Compositor and Window Manager, with a few added features and changes made to it, that I found to be useful, necessary, or wanted but were missing at the time. All credit to the base code that was used first, and any other re-used or re-purposed code goes to the creator of [MangoWC](https://github.com/mangowm/mango) [DreamMaoMao](https://github.com/DreamMaoMao).

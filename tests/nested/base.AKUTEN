@@ -1,0 +1,22 @@
+;; AKUTEN 1
+!:=animation.enable=off=:!
+!:=border.radius=12=:!
+!:=border.width=2=:!
+!:=color.focused=#e4e68c=:!
+!:=color.border=#555544=:!
+!:=color.background=#9a9a60=:!
+!:=focus.follows.cursor=off=:!
+
+!:< base_keys:keys
+  Alt + t -> toggle prompts
+  Alt + n -> new prompt
+  Alt + f -> toggle fullscreen
+  Alt + g -> toggle floating
+  Alt + x -> toggle maximized
+  Alt + j -> focus next
+  Alt + q -> close
+>:!
+
+!:< base_scroll:scroll
+  Alt + Up -> canvas pan
+>:!
