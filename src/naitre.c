@@ -891,6 +891,7 @@ static KeyboardGroup *injected_group; /* of ydotool, NULL until it is there */
 static struct wl_list inputdevices;
 static struct wl_list keyboard_shortcut_inhibitors;
 static uint32_t cursor_mode;
+static bool left_button_held; /* also while a binding or a drag uses it */
 static Client *grabc;
 static int32_t grabcx, grabcy;						   /* client-relative */
 static struct wlr_box grab_geom;	/* grabc before it was grabbed */
@@ -2061,6 +2062,9 @@ buttonpress(struct wl_listener *listener, void *data) {
 	const MouseBinding *m;
 	struct wlr_surface *old_pointer_focus_surface =
 		seat->pointer_state.focused_surface;
+
+	if (event->button == BTN_LEFT)
+		left_button_held = event->state == WL_POINTER_BUTTON_STATE_PRESSED;
 
 	handlecursoractivity();
 	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);

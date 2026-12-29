@@ -8,6 +8,9 @@
  *   watch all-monitors | watch all-clients   stream a full JSON snapshot on
  *                                            connect and after every change
  *   get all-monitors | all-clients | layouts reply with one snapshot, close
+ *   get cursorpos                            {"x":,"y":,"monitor":,
+ *                                            "left_button":}, the last one is
+ *                                            not in Mango
  *   dispatch <name>[,arg1,...,arg5]          run a bind function, reply
  *                                            {"success":bool}, close
  *
@@ -339,6 +342,19 @@ static bool ipc_dispatch(char *line) {
 	return func != NULL;
 }
 
+static char *ipc_cursor_json(void) {
+	IpcBuf b = {0};
+	Monitor *m = xytomon(cursor->x, cursor->y);
+
+	ipc_buf_put(&b, "{\"x\":%.2f,\"y\":%.2f,\"monitor\":", cursor->x, cursor->y);
+	if (m)
+		ipc_buf_str(&b, m->wlr_output->name);
+	else
+		ipc_buf_put(&b, "null");
+	ipc_buf_put(&b, ",\"left_button\":%s}", left_button_held ? "true" : "false");
+	return b.p;
+}
+
 static void ipc_handle_line(IpcConn *conn, char *line) {
 	char *reply = NULL;
 	bool ok = true;
@@ -381,6 +397,8 @@ static void ipc_handle_line(IpcConn *conn, char *line) {
 			reply = ipc_clients_json();
 			if (watch)
 				conn->watch = IPC_WATCH_CLIENTS;
+		} else if (!watch && !strcmp(target, "cursorpos")) {
+			reply = ipc_cursor_json();
 		} else if (!watch && !strcmp(target, "layouts")) {
 			reply = ipc_layouts_json();
 		} else if (!watch && !strcmp(target, "all-layers")) {
